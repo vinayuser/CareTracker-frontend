@@ -41,6 +41,29 @@ function currentWeekRange() {
   return { from: toDateKey(monday), to: toDateKey(sunday) };
 }
 
+function shiftDateKey(dateKey, days) {
+  const d = new Date(`${dateKey}T12:00:00`);
+  d.setDate(d.getDate() + days);
+  return toDateKey(d);
+}
+
+function shiftWeekRange(from, to, deltaWeeks) {
+  return {
+    from: shiftDateKey(from, deltaWeeks * 7),
+    to: shiftDateKey(to, deltaWeeks * 7),
+  };
+}
+
+function formatWeekLabel(from, to) {
+  if (!from || !to) return '—';
+  const fmt = (key) => new Date(`${key}T12:00:00`).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  return `${fmt(from)} – ${fmt(to)}`;
+}
+
 function formatMoney(value) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Number(value || 0));
 }
@@ -108,6 +131,13 @@ export default function TimeCard() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailCaregiverId, setDetailCaregiverId] = useState('');
+  const [detailMeta, setDetailMeta] = useState(null);
+  const [detailWeek, setDetailWeek] = useState({ from: defaultRange.from, to: defaultRange.to });
+  const [activeClientTab, setActiveClientTab] = useState('all');
+  const currentWeek = useMemo(() => currentWeekRange(), []);
+  const canGoPrevWeek = true;
+  const canGoNextWeek = detailWeek.from < currentWeek.from;
 
   const queryString = useCallback((extra = {}) => {
     const params = new URLSearchParams();
@@ -172,20 +202,91 @@ export default function TimeCard() {
     }
   };
 
-  const openDetail = async (row) => {
-    setDetailOpen(true);
-    setDetail(null);
+  const loadDetail = useCallback(async (caregiverId, week) => {
+    if (!caregiverId) return;
     setDetailLoading(true);
     try {
-      const res = await axiosInstance.get(`${API_ROUTES.AGENCY.TIME_CARD.DETAIL(row.id)}?${queryString()}`);
-      setDetail(res.data?.data || null);
+      const params = new URLSearchParams();
+      if (week.from) params.set('from', week.from);
+      if (week.to) params.set('to', week.to);
+      const res = await axiosInstance.get(`${API_ROUTES.AGENCY.TIME_CARD.DETAIL(caregiverId)}?${params.toString()}`);
+      const data = res.data?.data || null;
+      setDetail(data);
+      if (data) {
+        setDetailMeta({
+          caregiverName: data.caregiverName,
+          caregiverCode: data.caregiverCode,
+          initials: data.initials,
+          location: data.location,
+          agencyName: data.agencyName,
+        });
+      }
+      const clients = data?.clients || [];
+      setActiveClientTab((prev) => {
+        if (prev === 'all') return 'all';
+        if (clients.some((c) => c.id === prev)) return prev;
+        return 'all';
+      });
     } catch {
       toast.error('Could not load this time card');
-      setDetailOpen(false);
     } finally {
       setDetailLoading(false);
     }
+  }, []);
+
+  const openDetail = async (row) => {
+    const week = { from: applied.from, to: applied.to };
+    setDetailCaregiverId(row.id);
+    setDetailMeta({
+      caregiverName: row.caregiverName,
+      caregiverCode: row.caregiverCode,
+      initials: row.initials,
+      location: row.location,
+      agencyName: row.agencyName,
+    });
+    setDetailWeek(week);
+    setActiveClientTab('all');
+    setDetailOpen(true);
+    setDetail(null);
+    await loadDetail(row.id, week);
   };
+
+  const changeDetailWeek = async (deltaWeeks) => {
+    if (deltaWeeks < 0 && !canGoPrevWeek) return;
+    if (deltaWeeks > 0 && !canGoNextWeek) return;
+    const next = shiftWeekRange(detailWeek.from, detailWeek.to, deltaWeeks);
+    setDetailWeek(next);
+    await loadDetail(detailCaregiverId, next);
+  };
+
+  const clientTabs = useMemo(() => {
+    const clients = detail?.clients || [];
+    return [
+      {
+        id: 'all',
+        label: 'All clients',
+        hours: detail?.totalHours || 0,
+        count: (detail?.visits || []).length,
+      },
+      ...clients.map((client) => ({
+        id: client.id,
+        label: client.clientName,
+        hours: client.payableHours || client.totalHours || 0,
+        count: client.visitCount || 0,
+      })),
+    ];
+  }, [detail]);
+
+  const activeClient = useMemo(() => {
+    if (!detail || activeClientTab === 'all') return null;
+    return (detail.clients || []).find((c) => c.id === activeClientTab) || null;
+  }, [detail, activeClientTab]);
+
+  const visibleVisits = useMemo(() => {
+    if (!detail) return [];
+    if (activeClientTab === 'all') return detail.visits || [];
+    return activeClient?.visits || [];
+  }, [detail, activeClientTab, activeClient]);
 
   const pages = pageNumbers(pagination.page || 1, pagination.totalPages || 1);
 
@@ -433,38 +534,85 @@ export default function TimeCard() {
         title="Time card details"
         width="3xl"
       >
-        {detailLoading || !detail ? (
-          <p className="py-6 text-sm text-slate-500">Loading time card…</p>
-        ) : (
-          <div>
+
+        {(() => {
+          const person = detail || detailMeta || {};
+          const weekFrom = detail?.from || detailWeek.from;
+          const weekTo = detail?.to || detailWeek.to;
+          const hasWeekData = Boolean(detail) && Number(detail.visitCount || 0) > 0;
+          const emptyWeek = Boolean(detail) && !hasWeekData;
+          return (
+          <div className={detailLoading ? 'opacity-60' : ''}>
             <div className="border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3">
-                <span className={`flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold ${avatarTone(detail.caregiverName)}`}>
-                  {detail.initials}
-                </span>
-                <div>
-                  <p className="text-base font-semibold text-slate-900">{detail.caregiverName}</p>
-                  <p className="text-xs text-slate-500">
-                    {detail.caregiverCode}
-                    {detail.location && detail.location !== '—' ? ` · ${detail.location}` : ''}
-                    {detail.agencyName ? ` · ${detail.agencyName}` : ''}
-                  </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className={`flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold ${avatarTone(person.caregiverName)}`}>
+                    {person.initials || 'CG'}
+                  </span>
+                  <div>
+                    <p className="text-base font-semibold text-slate-900">{person.caregiverName || 'Caregiver'}</p>
+                    <p className="text-xs text-slate-500">
+                      {person.caregiverCode || ''}
+                      {person.location && person.location !== '—' ? ` · ${person.location}` : ''}
+                      {person.agencyName ? ` · ${person.agencyName}` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">
+                  <button
+                    type="button"
+                    onClick={() => changeDetailWeek(-1)}
+                    disabled={detailLoading || !canGoPrevWeek}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+                    aria-label="Previous week"
+                  >
+                    <ChevronLeft size={16} />
+                  </button>
+                  <div className="min-w-[190px] px-2 text-center">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Week</p>
+                    <p className="text-xs font-semibold text-slate-800">
+                      {formatWeekLabel(weekFrom, weekTo)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => changeDetailWeek(1)}
+                    disabled={detailLoading || !canGoNextWeek}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+                    aria-label="Next week"
+                  >
+                    <ChevronRight size={16} />
+                  </button>
                 </div>
               </div>
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+
+              {detailLoading && !detail ? (
+                <p className="mt-4 text-sm text-slate-500">Loading time card…</p>
+              ) : emptyWeek || !detail ? (
+                <p className="mt-4 text-sm text-slate-500">No time card for this week.</p>
+              ) : (
+                <>
+              <p className="mt-3 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                Week totals (all clients)
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
                 <div className="rounded-lg bg-slate-50 px-3 py-2">
                   <p className="text-[11px] font-medium text-slate-500">Hours worked</p>
                   <p className="text-lg font-bold text-slate-900">{formatHours(detail.totalHours)}</p>
                   <p className="text-[10px] text-slate-500">
-                    {Number(detail.hourlyPayRate) > 0 ? `${formatMoney(detail.hourlyPayRate)}/hr` : 'No rate set'}
+                    {Number(detail.hourlyPayRate) > 0 ? `Pay rate ${formatMoney(detail.hourlyPayRate)}/hr` : 'No caregiver rate'}
                   </p>
+                </div>
+                <div className="rounded-lg bg-violet-50 px-3 py-2">
+                  <p className="text-[11px] font-medium text-violet-700">Weighted avg rate</p>
+                  <p className="text-lg font-bold text-violet-800">{formatMoney(detail.weightedAverageRate)}/hr</p>
+                  <p className="text-[10px] text-violet-700/80">Caregiver pay rate</p>
                 </div>
                 <div className="rounded-lg bg-slate-50 px-3 py-2">
                   <p className="text-[11px] font-medium text-slate-500">Regular hours</p>
                   <p className="text-lg font-bold text-slate-900">{formatHours(detail.regularHours)}</p>
-                  <p className="text-[10px] text-slate-500">
-                    Limit {formatHours(detail.regularWeeklyHours)}h/wk
-                  </p>
+                  <p className="text-[10px] text-slate-500">Limit {formatHours(detail.regularWeeklyHours)}h/wk</p>
                 </div>
                 <div className="rounded-lg bg-sky-50 px-3 py-2">
                   <p className="text-[11px] font-medium text-sky-700">Regular pay</p>
@@ -474,65 +622,123 @@ export default function TimeCard() {
                   </p>
                 </div>
                 <div className="rounded-lg bg-amber-50 px-3 py-2">
-                  <p className="text-[11px] font-medium text-amber-700">Overtime hours</p>
+                  <p className="text-[11px] font-medium text-amber-700">OT hours</p>
                   <p className="text-lg font-bold text-amber-700">{formatHours(detail.overtimeHours)}</p>
                   <p className="text-[10px] text-amber-600/80">
                     {Number(detail.overtimeExtraPerHour) > 0
-                      ? `+${formatMoney(detail.overtimeExtraPerHour)}/hr OT`
-                      : 'No OT extra rate'}
+                      ? `+${formatMoney(detail.overtimeExtraPerHour)}/hr`
+                      : 'No OT extra'}
                   </p>
                 </div>
                 <div className="rounded-lg bg-amber-50/80 px-3 py-2">
                   <p className="text-[11px] font-medium text-amber-700">OT pay</p>
                   <p className="text-lg font-bold text-amber-700">{formatMoney(detail.overtimePay)}</p>
-                  <p className="text-[10px] text-amber-600/80">
-                    Extra {formatMoney(detail.overtimeExtraPay)}
-                  </p>
+                  <p className="text-[10px] text-amber-600/80">Extra {formatMoney(detail.overtimeExtraPay)}</p>
                 </div>
                 <div className="rounded-lg bg-emerald-50 px-3 py-2">
                   <p className="text-[11px] font-medium text-emerald-700">Total pay</p>
                   <p className="text-lg font-bold text-emerald-700">{formatMoney(detail.totalAmount)}</p>
-                  <p className="text-[10px] text-emerald-700/80">
-                    Reg + OT
-                  </p>
+                  <p className="text-[10px] text-emerald-700/80">Reg + OT</p>
                 </div>
               </div>
 
               <div className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[12px] text-slate-600">
-                <p className="font-semibold text-slate-800">Pay breakdown</p>
+                <p className="font-semibold text-slate-800">Week pay breakdown</p>
                 <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
                   <span>Regular: <strong className="text-slate-900">{formatMoney(detail.regularPay)}</strong></span>
                   <span>OT: <strong className="text-amber-700">{formatMoney(detail.overtimePay)}</strong></span>
-                  <span>OT extra only: <strong className="text-amber-700">{formatMoney(detail.overtimeExtraPay)}</strong></span>
+                  <span>Weighted avg: <strong className="text-violet-700">{formatMoney(detail.weightedAverageRate)}/hr</strong></span>
                   <span>Total: <strong className="text-emerald-700">{formatMoney(detail.totalAmount)}</strong></span>
                 </div>
               </div>
+                </>
+              )}
             </div>
+
+            {detail && hasWeekData ? (
             <div className="py-4">
-              {(detail.visits || []).length === 0 ? (
-                <p className="text-sm text-slate-500">No visits in this range.</p>
+              <div className="mb-3 flex gap-2 overflow-x-auto pb-1">
+                {clientTabs.map((tab) => {
+                  const active = activeClientTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveClientTab(tab.id)}
+                      className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                        active
+                          ? 'border-primary bg-primary text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-primary/40 hover:text-primary'
+                      }`}
+                    >
+                      {tab.label}
+                      <span className={`ml-1.5 ${active ? 'text-white/80' : 'text-slate-400'}`}>
+                        {formatHours(tab.hours)}h · {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeClient ? (
+                <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                    <p className="text-[11px] font-medium text-slate-500">Client hours</p>
+                    <p className="text-base font-bold text-slate-900">{formatHours(activeClient.payableHours || activeClient.totalHours)}</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                    <p className="text-[11px] font-medium text-slate-500">Visits</p>
+                    <p className="text-base font-bold text-slate-900">
+                      {activeClient.approvedVisits}/{activeClient.visitCount}
+                    </p>
+                    <p className="text-[10px] text-slate-500">Approved / total</p>
+                  </div>
+                  <div className="rounded-lg border border-violet-100 bg-violet-50 px-3 py-2">
+                    <p className="text-[11px] font-medium text-violet-700">Client weighted rate</p>
+                    <p className="text-base font-bold text-violet-800">
+                      {formatMoney(activeClient.weightedAverageRate)}/hr
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">
+                    <p className="text-[11px] font-medium text-emerald-700">Client amount</p>
+                    <p className="text-base font-bold text-emerald-700">{formatMoney(activeClient.amount)}</p>
+                    <p className="text-[10px] text-emerald-700/80">Approved clocked only</p>
+                  </div>
+                </div>
+              ) : (
+                <p className="mb-3 text-xs text-slate-500">
+                  Showing all clients for this week. OT and caregiver pay stay at week level above.
+                </p>
+              )}
+
+              {visibleVisits.length === 0 ? (
+                <p className="text-sm text-slate-500">No visits for this selection.</p>
               ) : (
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                       <th className="py-2 pr-2">Date</th>
-                      <th className="py-2 pr-2">Client</th>
+                      {activeClientTab === 'all' ? <th className="py-2 pr-2">Client</th> : null}
                       <th className="py-2 pr-2">Clocked</th>
-                      <th className="py-2 pr-2">EVV</th>
+                      <th className="py-2 pr-2">EVV status</th>
+                      <th className="py-2 pr-2 text-right">Pay rate</th>
                       <th className="py-2 pr-2 text-right">Hours</th>
+                      <th className="py-2 text-right">Amount</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {detail.visits.map((visit) => (
+                    {visibleVisits.map((visit) => (
                       <tr key={visit.id} className="border-b border-slate-100">
                         <td className="py-2.5 pr-2 align-top">
                           <p className="font-medium text-slate-800">{visit.date}</p>
                           <p className="text-[11px] text-slate-400">{visit.status}</p>
                         </td>
-                        <td className="py-2.5 pr-2 align-top">
-                          <p className="text-slate-800">{visit.clientName}</p>
-                          <p className="text-[11px] text-slate-400">{visit.service}</p>
-                        </td>
+                        {activeClientTab === 'all' ? (
+                          <td className="py-2.5 pr-2 align-top">
+                            <p className="text-slate-800">{visit.clientName}</p>
+                            <p className="text-[11px] text-slate-400">{visit.service}</p>
+                          </td>
+                        ) : null}
                         <td className="py-2.5 pr-2 align-top text-[12px] text-slate-600">
                           <p>In {visit.clockIn || '—'}</p>
                           <p>Out {visit.clockOut || '—'}</p>
@@ -543,19 +749,35 @@ export default function TimeCard() {
                           ) : null}
                         </td>
                         <td className="py-2.5 pr-2 align-top">
-                          <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                            visit.approvalStatus === 'Approved'
+                          {(() => {
+                            const evv = visit.evvStatus
+                              || (visit.approvalStatus === 'Approved'
+                                ? 'Approved'
+                                : visit.approvalStatus === 'Rejected'
+                                  ? 'Unapproved'
+                                  : visit.approvalStatus === 'Pending'
+                                    ? 'Pending'
+                                    : 'Unapproved');
+                            const tone = evv === 'Approved'
                               ? 'bg-emerald-50 text-emerald-700'
-                              : visit.approvalStatus === 'Rejected'
-                                ? 'bg-rose-50 text-rose-700'
-                                : 'bg-amber-50 text-amber-700'
-                          }`}
-                          >
-                            {visit.approvalStatus || 'Pending'}
-                          </span>
+                              : evv === 'Pending'
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-rose-50 text-rose-700';
+                            return (
+                              <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone}`}>
+                                {evv}
+                              </span>
+                            );
+                          })()}
+                        </td>
+                        <td className="py-2.5 pr-2 text-right align-top text-slate-700">
+                          {formatMoney(visit.hourlyRate)}
                         </td>
                         <td className="py-2.5 pr-2 text-right align-top font-medium text-slate-800">
                           {formatHours(visit.hours)}
+                        </td>
+                        <td className="py-2.5 text-right align-top font-medium text-slate-800">
+                          {formatMoney(visit.amount)}
                         </td>
                       </tr>
                     ))}
@@ -563,8 +785,11 @@ export default function TimeCard() {
                 </table>
               )}
             </div>
+            ) : null}
           </div>
-        )}
+          );
+        })()}
+
       </Drawer>
     </div>
   );
