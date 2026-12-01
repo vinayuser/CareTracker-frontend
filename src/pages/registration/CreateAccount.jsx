@@ -11,19 +11,14 @@ import {
 import { getInviteSession } from '../../utils/invitationStore';
 import { getRegistrationData, updateRegistrationData } from '../../utils/registrationStore';
 import { normalizeUsername, usernameTakenMessage, validateUsername } from '../../utils/usernameValidation';
+import { getPasswordStrength, validatePassword } from '../../utils/passwordValidation';
+import PasswordPolicyHint from '../../components/ui/PasswordPolicyHint';
 
 const inputClass =
   'w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
 const inputErrorClass =
   'w-full rounded-lg border border-red-400 px-3 py-2.5 text-sm outline-none focus:border-red-500 focus:ring-2 focus:ring-red-200';
 const labelClass = 'mb-1.5 block text-sm font-medium text-gray-700';
-
-function getPasswordStrength(password) {
-  if (password.length === 0) return { label: '', width: '0%', color: 'bg-gray-200' };
-  if (password.length < 6) return { label: 'Weak', width: '33%', color: 'bg-red-400' };
-  if (password.length < 10) return { label: 'Medium', width: '66%', color: 'bg-yellow-400' };
-  return { label: 'Strong Password', width: '100%', color: 'bg-success' };
-}
 
 export default function CreateAccount() {
   const navigate = useNavigate();
@@ -112,6 +107,12 @@ export default function CreateAccount() {
     }
     if (!accountEmail) {
       toast.error('Agency email is required. Go back and complete agency information.');
+      return;
+    }
+
+    const passwordResult = validatePassword(password);
+    if (!passwordResult.valid) {
+      toast.error(passwordResult.message);
       return;
     }
 
@@ -245,6 +246,7 @@ export default function CreateAccount() {
               <p className="mt-1 text-xs text-success">{strength.label}</p>
             </div>
           )}
+          <PasswordPolicyHint password={password} className="mt-2" />
         </div>
 
         <div className="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3">

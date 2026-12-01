@@ -1,4 +1,6 @@
 import { DEFAULT_HR_MODULES } from '../../../constants/agencyModules';
+import PasswordPolicyHint from '../../ui/PasswordPolicyHint';
+import { PASSWORD_HINT, validatePassword } from '../../../utils/passwordValidation';
 import { ModulePermissionsFields } from './ModulePermissionsFields';
 
 export const inputClass =
@@ -165,11 +167,12 @@ export function validateHrForm(form, { requirePassword = true } = {}) {
   if (!form.emergencyContactPhone.trim()) errors.emergencyContactPhone = 'Emergency contact phone is required';
   if (!form.userId.trim()) errors.userId = 'User ID is required';
   if (requirePassword) {
-    if (!form.password) errors.password = 'Password is required';
-    else if (form.password.length < 8) errors.password = 'Password must be at least 8 characters';
+    const result = validatePassword(form.password);
+    if (!result.valid) errors.password = result.message;
     if (form.password !== form.confirmPassword) errors.confirmPassword = 'Passwords do not match';
   } else if (form.password || form.confirmPassword) {
-    if (form.password.length < 8) errors.password = 'Password must be at least 8 characters';
+    const result = validatePassword(form.password);
+    if (!result.valid) errors.password = result.message;
     if (form.password !== form.confirmPassword) errors.confirmPassword = 'Passwords do not match';
   }
   if (!form.moduleAccess?.length) errors.moduleAccess = 'Select at least one module';
@@ -387,7 +390,8 @@ export function HrFormFields({
             {showPasswordFields && (
               <>
                 <Field label="Temporary Password" required error={errors.password}>
-                  <input type="password" value={form.password} onChange={set('password')} className={inputClass} placeholder="Min. 8 characters" />
+                  <input type="password" value={form.password} onChange={set('password')} className={inputClass} placeholder={PASSWORD_HINT} />
+                  <PasswordPolicyHint password={form.password} className="mt-2" />
                 </Field>
                 <Field label="Confirm Password" required error={errors.confirmPassword}>
                   <input type="password" value={form.confirmPassword} onChange={set('confirmPassword')} className={inputClass} />

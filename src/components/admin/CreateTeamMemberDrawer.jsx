@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { UserPlus } from 'lucide-react';
 import Drawer from '../ui/Drawer';
+import PasswordPolicyHint from '../ui/PasswordPolicyHint';
 import SubmitButton from '../ui/SubmitButton';
 import useSubmitLock from '../../hooks/useSubmitLock';
 import { AdminModulePermissionsFields } from './AdminModulePermissionsFields';
 import { createTeamMember } from '../../redux/slices/adminTeamSlice';
 import { DEFAULT_ADMIN_MODULES } from '../../constants/adminModules';
+import { validatePassword } from '../../utils/passwordValidation';
 
 const EMPTY_FORM = {
   name: '',
@@ -37,7 +39,10 @@ export default function CreateTeamMemberDrawer({ open, onClose, onSuccess }) {
     const next = {};
     if (!form.name.trim()) next.name = 'Name is required';
     if (!form.email.trim()) next.email = 'Email is required';
-    if (!form.password || form.password.length < 8) next.password = 'Password must be at least 8 characters';
+    {
+      const result = validatePassword(form.password);
+      if (!result.valid) next.password = result.message;
+    }
     if (!form.moduleAccess.length) next.moduleAccess = 'Select at least one module';
     return next;
   };
@@ -139,6 +144,7 @@ export default function CreateTeamMemberDrawer({ open, onClose, onSuccess }) {
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
             {errors.password ? <p className="mt-1 text-xs text-red-600">{errors.password}</p> : null}
+            <PasswordPolicyHint password={form.password} className="mt-2" />
           </div>
         </div>
 

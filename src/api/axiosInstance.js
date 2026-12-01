@@ -58,6 +58,11 @@ const clearSessionAndRedirect = async () => {
   }
 };
 
+/** Clear auth and send the user to login (idle timeout / JWT expiry). */
+export const endSession = async () => {
+  await clearSessionAndRedirect();
+};
+
 axiosInstance.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token');

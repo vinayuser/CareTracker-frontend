@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { KeyRound } from 'lucide-react';
 import Drawer from '../ui/Drawer';
+import PasswordPolicyHint from '../ui/PasswordPolicyHint';
 import SubmitButton from '../ui/SubmitButton';
 import useSubmitLock from '../../hooks/useSubmitLock';
 import { setAgencyPassword } from '../../redux/slices/agencySlice';
+import { validatePassword } from '../../utils/passwordValidation';
 
 export default function SetAgencyPasswordDrawer({ open, agency, onClose, onSuccess }) {
   const dispatch = useDispatch();
@@ -25,7 +27,10 @@ export default function SetAgencyPasswordDrawer({ open, agency, onClose, onSucce
   const validate = () => {
     const next = {};
     if (!password) next.password = 'Password is required';
-    else if (password.length < 8) next.password = 'Password must be at least 8 characters';
+    else {
+      const result = validatePassword(password);
+      if (!result.valid) next.password = result.message;
+    }
     if (password !== confirmPassword) next.confirmPassword = 'Passwords do not match';
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -104,6 +109,7 @@ export default function SetAgencyPasswordDrawer({ open, agency, onClose, onSucce
             className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
           {errors.password ? <p className="mt-1 text-xs text-red-600">{errors.password}</p> : null}
+          <PasswordPolicyHint password={password} className="mt-2" />
         </div>
         <div>
           <label className="mb-1.5 block text-sm font-medium text-gray-700">Confirm Password</label>

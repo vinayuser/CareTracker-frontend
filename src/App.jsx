@@ -6,6 +6,7 @@ import { ROLES } from './constants/roles';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import RoleRoute from './components/auth/RoleRoute';
 import PublicRoute from './components/auth/PublicRoute';
+import SessionTimeoutGuard from './components/auth/SessionTimeoutGuard';
 import { fetchCurrentUser } from './redux/slices/authSlice';
 import AdminLayout from './components/layout/AdminLayout';
 import AgencyLayout from './components/layout/agency/AgencyLayout';
@@ -167,6 +168,7 @@ function HomeRedirect() {
 export default function App() {
   return (
     <BrowserRouter>
+      <SessionTimeoutGuard />
       <Routes>
         <Route element={<MarketingLayout />}>
           <Route path={ROUTES.HOME} element={<HomeRedirect />} />

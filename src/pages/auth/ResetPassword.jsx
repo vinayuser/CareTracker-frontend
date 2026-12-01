@@ -7,6 +7,8 @@ import LoginHeroBackground from '../../components/auth/LoginHeroBackground';
 import axiosInstance from '../../api/axiosInstance';
 import API_ROUTES from '../../api/apiRoutes';
 import { ROUTES } from '../../routes/routes';
+import PasswordPolicyHint from '../../components/ui/PasswordPolicyHint';
+import { PASSWORD_HINT, validatePassword } from '../../utils/passwordValidation';
 
 const inputClass =
   'w-full rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-11 text-sm text-slate-900 outline-none transition-all placeholder:text-slate-400 focus:border-primary focus:ring-4 focus:ring-primary/10';
@@ -31,8 +33,9 @@ export default function ResetPassword() {
       setError('This reset link is missing or invalid. Request a new one.');
       return;
     }
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters.');
+    const result = validatePassword(password);
+    if (!result.valid) {
+      setError(result.message);
       return;
     }
     if (password !== confirmPassword) {
@@ -123,7 +126,7 @@ export default function ResetPassword() {
                         required
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="At least 8 characters"
+                        placeholder={PASSWORD_HINT}
                         className={inputClass}
                         autoComplete="new-password"
                       />
@@ -136,6 +139,7 @@ export default function ResetPassword() {
                         {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                       </button>
                     </div>
+                    <PasswordPolicyHint password={password} className="mt-2" />
                   </div>
 
                   <div>

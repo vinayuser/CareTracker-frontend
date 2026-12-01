@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { KeyRound } from 'lucide-react';
 import Drawer from '../../ui/Drawer';
+import PasswordPolicyHint from '../../ui/PasswordPolicyHint';
+import { validatePassword, PASSWORD_HINT } from '../../../utils/passwordValidation';
 import SubmitButton from '../../ui/SubmitButton';
 import { setClientPassword } from '../../../redux/slices/clientsSlice';
 import useSubmitLock from '../../../hooks/useSubmitLock';
@@ -26,7 +28,10 @@ export default function SetClientPasswordDrawer({ open, onClose, client, onSucce
     const next = {};
     if (!client?.email) next.email = 'Client must have an email address before portal access can be created';
     if (!password) next.password = 'Password is required';
-    else if (password.length < 8) next.password = 'Password must be at least 8 characters';
+    else {
+      const result = validatePassword(password);
+      if (!result.valid) next.password = result.message;
+    }
     if (password !== confirmPassword) next.confirmPassword = 'Passwords do not match';
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -98,7 +103,7 @@ export default function SetClientPasswordDrawer({ open, onClose, client, onSucce
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className={inputClass}
-            placeholder="Min. 8 characters"
+            placeholder={PASSWORD_HINT}
             autoComplete="new-password"
           />
           {errors.password && <p className="mt-1 text-xs text-red-500">{errors.password}</p>}

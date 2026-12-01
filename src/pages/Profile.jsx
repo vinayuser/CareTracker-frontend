@@ -8,7 +8,9 @@ import {
 } from '../redux/slices/authSlice';
 import { ROLE_LABELS, ROLES, normalizeRole } from '../constants/roles';
 import AssessorPhotoUpload from '../components/ui/AssessorPhotoUpload';
+import PasswordPolicyHint from '../components/ui/PasswordPolicyHint';
 import { normalizeUsername, usernameTakenMessage, validateUsername } from '../utils/usernameValidation';
+import { validatePassword } from '../utils/passwordValidation';
 
 const inputClass =
   'w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/15';
@@ -244,9 +246,9 @@ export default function Profile() {
   const validatePassword = () => {
     const next = {};
     if (!passwordForm.currentPassword) next.currentPassword = 'Current password is required';
-    if (!passwordForm.newPassword) next.newPassword = 'New password is required';
-    else if (passwordForm.newPassword.length < 8) {
-      next.newPassword = 'Password must be at least 8 characters';
+    {
+      const result = validatePassword(passwordForm.newPassword);
+      if (!result.valid) next.newPassword = result.message;
     }
     if (passwordForm.newPassword !== passwordForm.confirmPassword) {
       next.confirmPassword = 'Passwords do not match';
@@ -501,9 +503,8 @@ export default function Profile() {
               />
               {passwordErrors.newPassword ? (
                 <p className="mt-1 text-xs text-red-600">{passwordErrors.newPassword}</p>
-              ) : (
-                <p className="mt-1 text-xs text-gray-400">At least 8 characters.</p>
-              )}
+              ) : null}
+              <PasswordPolicyHint password={passwordForm.newPassword} className="mt-2" />
             </label>
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium text-gray-700">Confirm new password</span>

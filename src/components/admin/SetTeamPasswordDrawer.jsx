@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { KeyRound } from 'lucide-react';
 import Drawer from '../ui/Drawer';
+import PasswordPolicyHint from '../ui/PasswordPolicyHint';
 import SubmitButton from '../ui/SubmitButton';
 import useSubmitLock from '../../hooks/useSubmitLock';
 import { setTeamMemberPassword } from '../../redux/slices/adminTeamSlice';
+import { validatePassword } from '../../utils/passwordValidation';
 
 export default function SetTeamPasswordDrawer({ open, member, onClose, onSuccess }) {
   const dispatch = useDispatch();
@@ -22,8 +24,9 @@ export default function SetTeamPasswordDrawer({ open, member, onClose, onSuccess
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!password || password.length < 8) {
-      setError('Password must be at least 8 characters');
+    const result = validatePassword(password);
+    if (!result.valid) {
+      setError(result.message);
       return;
     }
 
@@ -70,6 +73,7 @@ export default function SetTeamPasswordDrawer({ open, member, onClose, onSuccess
             className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
           {error ? <p className="mt-1 text-xs text-red-600">{error}</p> : null}
+          <PasswordPolicyHint password={password} className="mt-2" />
         </div>
       </form>
     </Drawer>
