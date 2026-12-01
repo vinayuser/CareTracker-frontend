@@ -14,8 +14,8 @@ import API_ROUTES from '../../api/apiRoutes';
 const publishableKey = String(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '').trim();
 const stripePromise = publishableKey ? loadStripe(publishableKey) : null;
 
-async function confirmOnServer({ plan, paymentIntentId, free }) {
-  const confirmRes = await axiosInstance.post(API_ROUTES.REGISTRATION.PAYMENT_CONFIRM, {
+async function confirmOnServer({ plan, paymentIntentId, free, confirmUrl }) {
+  const confirmRes = await axiosInstance.post(confirmUrl || API_ROUTES.REGISTRATION.PAYMENT_CONFIRM, {
     planId: plan.id,
     amount: plan.price,
     paymentIntentId: free ? undefined : (paymentIntentId || undefined),
@@ -68,7 +68,7 @@ function TotalDue({ plan }) {
   );
 }
 
-function FreeCheckoutForm({ plan, onPaid, submitLabel }) {
+function FreeCheckoutForm({ plan, onPaid, submitLabel, confirmUrl }) {
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
@@ -76,7 +76,7 @@ function FreeCheckoutForm({ plan, onPaid, submitLabel }) {
     if (!plan?.id || loading) return;
     setLoading(true);
     try {
-      const payment = await confirmOnServer({ plan, free: true });
+      const payment = await confirmOnServer({ plan, free: true, confirmUrl });
       await onPaid(payment);
     } catch (err) {
       const message = typeof err === 'string'
@@ -99,7 +99,7 @@ function FreeCheckoutForm({ plan, onPaid, submitLabel }) {
   );
 }
 
-function PaidCheckoutForm({ plan, paymentIntentId, onPaid, submitLabel }) {
+function PaidCheckoutForm({ plan, paymentIntentId, onPaid, submitLabel, confirmUrl }) {
   const stripe = useStripe();
   const elements = useElements();
   const [loading, setLoading] = useState(false);
@@ -132,6 +132,7 @@ function PaidCheckoutForm({ plan, paymentIntentId, onPaid, submitLabel }) {
         plan,
         paymentIntentId: paymentIntent?.id || paymentIntentId,
         free: false,
+        confirmUrl,
       });
       await onPaid(payment);
     } catch (err) {
@@ -169,6 +170,8 @@ export default function StripeRegistrationCheckout({
   name = '',
   onPaid,
   submitLabel,
+  intentUrl,
+  confirmUrl,
 }) {
   const [clientSecret, setClientSecret] = useState('');
   const [paymentIntentId, setPaymentIntentId] = useState('');
@@ -178,6 +181,8 @@ export default function StripeRegistrationCheckout({
 
   const planId = plan?.id ? String(plan.id) : '';
   const planPrice = plan?.price;
+  const paymentIntentUrl = intentUrl || API_ROUTES.REGISTRATION.PAYMENT_INTENT;
+  const paymentConfirmUrl = confirmUrl || API_ROUTES.REGISTRATION.PAYMENT_CONFIRM;
 
   useEffect(() => {
     if (!planId) return undefined;
@@ -193,7 +198,7 @@ export default function StripeRegistrationCheckout({
         if (!publishableKey) {
           throw new Error('Missing VITE_STRIPE_PUBLISHABLE_KEY in admin/.env');
         }
-        const response = await axiosInstance.post(API_ROUTES.REGISTRATION.PAYMENT_INTENT, {
+        const response = await axiosInstance.post(paymentIntentUrl, {
           planId,
           amount: planPrice,
           email,
@@ -224,7 +229,7 @@ export default function StripeRegistrationCheckout({
     return () => {
       cancelled = true;
     };
-  }, [planId, planPrice, email, name]);
+  }, [planId, planPrice, email, name, paymentIntentUrl]);
 
   const options = useMemo(
     () => (clientSecret
@@ -273,6 +278,7 @@ export default function StripeRegistrationCheckout({
         plan={plan}
         onPaid={onPaid}
         submitLabel={submitLabel}
+        confirmUrl={paymentConfirmUrl}
       />
     );
   }
@@ -292,6 +298,7 @@ export default function StripeRegistrationCheckout({
         paymentIntentId={paymentIntentId}
         onPaid={onPaid}
         submitLabel={submitLabel}
+        confirmUrl={paymentConfirmUrl}
       />
     </Elements>
   );

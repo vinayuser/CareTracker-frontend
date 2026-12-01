@@ -9,6 +9,7 @@ import {
 import { ROLE_LABELS, ROLES, normalizeRole } from '../constants/roles';
 import AssessorPhotoUpload from '../components/ui/AssessorPhotoUpload';
 import PasswordPolicyHint from '../components/ui/PasswordPolicyHint';
+import AgencySubscriptionCard from '../components/agency/AgencySubscriptionCard';
 import { normalizeUsername, usernameTakenMessage, validateUsername } from '../utils/usernameValidation';
 import { validatePassword } from '../utils/passwordValidation';
 
@@ -34,6 +35,7 @@ export default function Profile() {
   const isAdmin = role === ROLES.SUPER_ADMIN;
   const isHr = role === ROLES.HR;
   const isAgency = role === ROLES.AGENCY_OWNER || isHr;
+  const isAgencyOwner = role === ROLES.AGENCY_OWNER;
   const isCaregiver = role === ROLES.CAREGIVER;
   const isClient = role === ROLES.CLIENT;
   /** Agency-managed accounts: email is set by the agency and cannot be changed here. */
@@ -471,6 +473,8 @@ export default function Profile() {
           </div>
         </form>
       </section>
+
+      {isAgencyOwner ? <AgencySubscriptionCard /> : null}
 
       <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-gray-900">

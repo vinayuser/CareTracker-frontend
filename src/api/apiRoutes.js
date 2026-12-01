@@ -265,6 +265,11 @@ const API_ROUTES = {
     DASHBOARD: '/agency/dashboard',
     EVV_SETTINGS: '/agency/evv/settings',
     SETTINGS: '/agency/settings',
+    SUBSCRIPTION: {
+      GET: '/agency/subscription',
+      PAYMENT_INTENT: '/agency/subscription/payment/intent',
+      PAYMENT_CONFIRM: '/agency/subscription/payment/confirm',
+    },
     EMAIL_MARKETING: {
       STATE: '/agency/marketing/state',
       AUDIENCE: '/agency/marketing/audience',
