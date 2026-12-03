@@ -6,6 +6,7 @@ import { toast } from 'react-toastify';
 import axiosInstance from '../../api/axiosInstance';
 import API_ROUTES from '../../api/apiRoutes';
 import AssessorPhotoUpload from '../../components/ui/AssessorPhotoUpload';
+import TwoFactorSetupCard from '../../components/auth/TwoFactorSetupCard';
 import SubmitButton from '../../components/ui/SubmitButton';
 import useSubmitLock from '../../hooks/useSubmitLock';
 import { ROUTES } from '../../routes/routes';
@@ -353,6 +354,10 @@ export default function AgencySettings() {
           </SubmitButton>
         </div>
       </form>
+
+      <div className="mt-6">
+        <TwoFactorSetupCard />
+      </div>
     </div>
   );
 }

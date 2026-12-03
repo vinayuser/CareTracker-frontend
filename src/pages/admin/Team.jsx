@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   Shield,
+  ShieldOff,
   Trash2,
   UserCheck,
   UserCog,
@@ -30,6 +31,9 @@ import { isSuperAdminRole } from '../../constants/adminModules';
 import { getAuthUser, getHomeRouteForRole, getUserRole } from '../../utils/auth';
 import { isPlatformSuperAdmin } from '../../utils/adminModuleAccess';
 import { confirmAlert } from '../../utils/swal';
+import { toast } from 'react-toastify';
+import axiosInstance from '../../api/axiosInstance';
+import API_ROUTES from '../../api/apiRoutes';
 
 const PAGE_SIZE = 10;
 const STATUS_OPTIONS = ['All Status', 'Active', 'Inactive'];
@@ -177,6 +181,27 @@ export default function Team() {
     }
   };
 
+  const handleResetTwoFactor = async (member) => {
+    if (!member?.twoFactorEnabled) {
+      toast.info('Two-factor authentication is not enabled for this member.');
+      return;
+    }
+    const confirmed = await confirmAlert({
+      title: 'Reset two-factor authentication?',
+      text: `${member.name} will sign in with password only until they set up 2FA again.`,
+      confirmText: 'Reset 2FA',
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await axiosInstance.post(API_ROUTES.ADMIN.TEAM.RESET_2FA(member.id));
+      toast.success('Two-factor authentication reset');
+      loadData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to reset 2FA');
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -302,6 +327,12 @@ export default function Team() {
                             label="Set password"
                             className="text-amber-600 hover:bg-amber-50"
                             onClick={() => openAction(member, 'password')}
+                          />
+                          <ActionIconButton
+                            icon={ShieldOff}
+                            label="Reset 2FA"
+                            className="text-slate-500 hover:bg-slate-100"
+                            onClick={() => handleResetTwoFactor(member)}
                           />
                           {!isSelf ? (
                             <>

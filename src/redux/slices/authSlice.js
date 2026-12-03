@@ -2,6 +2,7 @@ import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import { toast } from 'react-toastify';
 import axiosInstance from '../../api/axiosInstance';
 import API_ROUTES from '../../api/apiRoutes';
+import { clearLastActivity, writeLastActivity } from '../../utils/sessionIdle';
 
 const storedUser = (() => {
   try {
@@ -109,6 +110,8 @@ const authSlice = createSlice({
   reducers: {
     loginSuccess: (state, action) => {
       persistUser(state, action.payload.user, action.payload.token);
+      // Fresh login always starts a new idle window (ignore any leftover timestamp).
+      writeLastActivity(Date.now());
     },
     logout: (state) => {
       state.isAuthenticated = false;
@@ -119,6 +122,7 @@ const authSlice = createSlice({
       state.error = null;
       localStorage.removeItem('token');
       localStorage.removeItem('authUser');
+      clearLastActivity();
     },
   },
   extraReducers: (builder) => {
@@ -143,6 +147,7 @@ const authSlice = createSlice({
         state.isLoading = false;
         localStorage.removeItem('token');
         localStorage.removeItem('authUser');
+        clearLastActivity();
       })
       .addCase(updateProfile.pending, (state) => { state.profileSaving = true; })
       .addCase(updateProfile.fulfilled, (state, action) => {

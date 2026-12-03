@@ -40,6 +40,7 @@ export const ROUTES = {
   LOGIN: '/login',
   FORGOT_PASSWORD: '/forgot-password',
   RESET_PASSWORD: '/reset-password',
+  RESET_2FA: '/reset-2fa',
   EMAIL_UNSUBSCRIBE: '/email/unsubscribe',
   EMAIL_PREFERENCES: '/email/preferences',
 

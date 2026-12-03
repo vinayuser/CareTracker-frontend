@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import UserMenuDropdown from './UserMenuDropdown';
 import NotificationBell from '../notifications/NotificationBell';
+import SessionIdleTimer from '../auth/SessionIdleTimer';
 import { ADMIN_NAV_ITEMS } from '../../routes/adminNav';
 import { ROUTES } from '../../routes/routes';
 import { fetchAgencyOptions } from '../../redux/slices/agencySlice';
@@ -221,6 +222,7 @@ export default function AdminHeader({ collapsed, onToggleSidebar }) {
           )}
         </div>
 
+        <SessionIdleTimer />
         <NotificationBell />
 
         <UserMenuDropdown subtitle="Platform Administrator" />

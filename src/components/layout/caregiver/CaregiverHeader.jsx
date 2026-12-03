@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { ROUTES } from '../../../routes/routes';
 import UserMenuDropdown from '../UserMenuDropdown';
 import NotificationBell from '../../notifications/NotificationBell';
+import SessionIdleTimer from '../../auth/SessionIdleTimer';
 
 export default function CaregiverHeader({ title, onMenuClick }) {
   const { pathname } = useLocation();
@@ -15,6 +16,7 @@ export default function CaregiverHeader({ title, onMenuClick }) {
       </button>
       {!isDashboard && <h1 className="text-lg font-semibold text-gray-900">{title}</h1>}
       <div className={`ml-auto flex items-center gap-2 ${isDashboard ? 'w-full justify-end' : ''}`}>
+        <SessionIdleTimer />
         <NotificationBell />
         <UserMenuDropdown subtitle="Caregiver" />
       </div>

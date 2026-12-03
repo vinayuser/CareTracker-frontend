@@ -133,6 +133,7 @@ export default function AgencyDashboard() {
   const tasks = data?.tasks || [];
   const alerts = data?.alerts || [];
   const widgets = data?.widgets || {};
+  const birthdayPeople = widgets.upcoming_birthday_people || [];
 
   return (
     <div className="space-y-5">
@@ -332,20 +333,63 @@ export default function AgencyDashboard() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:max-w-2xl">
-        <div className="flex items-center gap-3 rounded-xl border border-violet-100 bg-violet-50 p-4">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-violet-600 shadow-sm">
-            <Cake size={18} />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="rounded-xl border border-violet-100 bg-violet-50/70 p-4">
+          <div className="mb-3 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-violet-600 shadow-sm">
+              <Cake size={18} />
+            </div>
+            <div>
+              <p className="text-xl font-bold text-gray-900">{widgets.upcoming_birthdays ?? birthdayPeople.length}</p>
+              <p className="text-xs font-medium text-gray-700">Upcoming Birthdays</p>
+              <p className="text-[10px] text-gray-500">Next 7 Days</p>
+            </div>
           </div>
-          <div>
-            <p className="text-xl font-bold text-gray-900">{widgets.upcoming_birthdays ?? 0}</p>
-            <p className="text-xs font-medium text-gray-700">Upcoming Birthdays</p>
-            <p className="text-[10px] text-gray-500">Next 7 Days</p>
-          </div>
+          {birthdayPeople.length === 0 ? (
+            <p className="rounded-lg bg-white/70 px-3 py-3 text-sm text-gray-500">No birthdays in the next 7 days.</p>
+          ) : (
+            <ul className="space-y-2">
+              {birthdayPeople.map((person) => {
+                const detailTo = person.type === 'caregiver'
+                  ? ROUTES.AGENCY_CAREGIVERS
+                  : ROUTES.AGENCY_CLIENTS_EDIT.replace(':id', person.id);
+                return (
+                  <li key={`${person.type}-${person.id}`}>
+                    <Link
+                      to={detailTo}
+                      className="flex items-center gap-3 rounded-lg border border-violet-100 bg-white px-3 py-2.5 transition hover:border-violet-200 hover:bg-violet-50/40"
+                    >
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-violet-100 text-xs font-semibold text-violet-700">
+                        {person.initials || '?'}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <p className="truncate text-sm font-semibold text-gray-900">{person.name}</p>
+                          <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium capitalize text-violet-700">
+                            {person.type}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-gray-600">
+                          {person.when}
+                          {person.birthdayLabel ? ` · ${person.birthdayLabel}` : ''}
+                          {person.code ? ` · ${person.code}` : ''}
+                        </p>
+                        {(person.phone || person.email) && (
+                          <p className="mt-0.5 truncate text-[11px] text-gray-500">
+                            {[person.phone, person.email].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
         <Link
           to={ROUTES.AGENCY_EVV_DASHBOARD}
-          className="flex items-center gap-3 rounded-xl border border-amber-100 bg-amber-50 p-4 hover:border-amber-200"
+          className="flex h-fit items-center gap-3 rounded-xl border border-amber-100 bg-amber-50 p-4 hover:border-amber-200"
         >
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-amber-600 shadow-sm">
             <ShieldCheck size={18} />

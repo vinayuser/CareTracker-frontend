@@ -16,6 +16,7 @@ import RegistrationLayout from './components/layout/RegistrationLayout';
 import Login from './pages/auth/Login';
 import ForgotPassword from './pages/auth/ForgotPassword';
 import ResetPassword from './pages/auth/ResetPassword';
+import ResetTwoFactor from './pages/auth/ResetTwoFactor';
 import Dashboard from './pages/admin/Dashboard';
 import Agencies from './pages/admin/Agencies';
 import AgencyLifecycle from './pages/admin/AgencyLifecycle';
@@ -217,6 +218,14 @@ export default function App() {
           element={
             <PublicRoute>
               <ResetPassword />
+            </PublicRoute>
+          }
+        />
+        <Route
+          path={ROUTES.RESET_2FA}
+          element={
+            <PublicRoute>
+              <ResetTwoFactor />
             </PublicRoute>
           }
         />

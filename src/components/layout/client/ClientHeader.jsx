@@ -4,6 +4,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { ROUTES } from '../../../routes/routes';
 import UserMenuDropdown from '../UserMenuDropdown';
+import SessionIdleTimer from '../../auth/SessionIdleTimer';
 
 function greetingForNow() {
   const hour = new Date().getHours();
@@ -37,6 +38,7 @@ export default function ClientHeader({ title, onMenuClick }) {
       )}
 
       <div className="ml-auto flex items-center gap-1 sm:gap-2">
+        <SessionIdleTimer />
         <Link to={ROUTES.CLIENT_MESSAGES} className="relative rounded-lg p-2 text-gray-500 hover:bg-gray-100">
           <Mail size={18} strokeWidth={1.75} />
           {messages > 0 && (

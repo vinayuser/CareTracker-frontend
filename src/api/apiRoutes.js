@@ -1,7 +1,16 @@
 const API_ROUTES = {
   LOGIN: '/auth/login',
+  LOGIN_2FA: '/auth/login/2fa',
   FORGOT_PASSWORD: '/auth/forgot-password',
   RESET_PASSWORD: '/auth/reset-password',
+  TWO_FACTOR: {
+    STATUS: '/auth/2fa/status',
+    SETUP: '/auth/2fa/setup',
+    VERIFY: '/auth/2fa/verify',
+    DISABLE: '/auth/2fa/disable',
+    RECOVERY_REQUEST: '/auth/2fa/recovery/request',
+    RECOVERY_CONFIRM: '/auth/2fa/recovery/confirm',
+  },
   EMAIL: {
     UNSUBSCRIBE: '/email/unsubscribe',
     PREFERENCES: '/email/preferences',
@@ -12,11 +21,19 @@ const API_ROUTES = {
     PRIVACY: '/privacy-policy',
     TERMS: '/terms-and-conditions',
   },
+  SECURITY: {
+    SESSION_POLICY: '/security/session-policy',
+  },
   DEMO_REQUESTS: '/demo-requests',
   ME: '/auth/me',
   UPDATE_PROFILE: '/auth/me',
   CHECK_LOGIN_ID: '/auth/check-login-id',
   CHANGE_PASSWORD: '/auth/password',
+  SESSION: {
+    STATUS: '/auth/session/status',
+    TOUCH: '/auth/session/touch',
+    KEEPALIVE: '/auth/session/keepalive',
+  },
 
   NOTIFICATIONS: {
     LIST: '/notifications',
@@ -69,6 +86,7 @@ const API_ROUTES = {
       LIST: '/admin/users',
       DETAIL: (id) => `/admin/users/${id}`,
       STATUS: (id) => `/admin/users/${id}/status`,
+      RESET_2FA: (id) => `/admin/users/${id}/reset-2fa`,
       SCHEDULES: '/admin/users/schedules',
       EVV_FORMS: '/admin/users/evv-forms',
       EVV_FORM_DETAIL: (id) => `/admin/users/evv-forms/${id}`,
@@ -124,6 +142,9 @@ const API_ROUTES = {
       LIST: '/admin/legal',
       DETAIL: (slug) => `/admin/legal/${slug}`,
     },
+    SECURITY: {
+      SESSION_POLICY: '/admin/security/session-policy',
+    },
     ENQUIRIES: {
       LIST: '/admin/enquiries',
       DETAIL: (id) => `/admin/enquiries/${id}`,
@@ -151,6 +172,7 @@ const API_ROUTES = {
       UPDATE: '/admin/team',
       STATUS: '/admin/team',
       PASSWORD: '/admin/team',
+      RESET_2FA: (id) => `/admin/team/${id}/reset-2fa`,
       DELETE: '/admin/team',
     },
   },
@@ -163,6 +185,7 @@ const API_ROUTES = {
       UPDATE: '/agency/hr-staff',
       STATUS: '/agency/hr-staff',
       PASSWORD: '/agency/hr-staff',
+      RESET_2FA: (id) => `/agency/hr-staff/${id}/reset-2fa`,
       EMAIL: '/agency/hr-staff',
     },
     HIRING_PIPELINE: {
@@ -209,12 +232,14 @@ const API_ROUTES = {
     CAREGIVERS: {
       STATS: '/agency/caregivers/stats',
       LIST: '/agency/caregivers',
+      RESET_2FA: (id) => `/agency/caregivers/${id}/reset-2fa`,
     },
     CLIENTS: {
       OPTIONS: '/agency/clients/options',
       STATS: '/agency/clients/stats',
       LIST: '/agency/clients',
       RELATED_FORMS: '/agency/clients',
+      RESET_2FA: (id) => `/agency/clients/${id}/reset-2fa`,
     },
     LEADS: {
       OPTIONS: '/agency/leads/options',

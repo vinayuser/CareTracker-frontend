@@ -47,6 +47,7 @@ const clearSessionAndRedirect = async () => {
   const isPublic = path === ROUTES.LOGIN
     || path === ROUTES.FORGOT_PASSWORD
     || path === ROUTES.RESET_PASSWORD
+    || path === ROUTES.RESET_2FA
     || path.startsWith('/register')
     || path.startsWith('/candidate')
     || path.startsWith('/email/');
@@ -71,6 +72,7 @@ axiosInstance.interceptors.request.use(
     }
     if (typeof window !== 'undefined' && window.location?.origin) {
       config.headers['X-Frontend-URL'] = window.location.origin;
+      config.headers['X-Client'] = 'web';
     }
     if (config.data instanceof FormData) {
       delete config.headers['Content-Type'];

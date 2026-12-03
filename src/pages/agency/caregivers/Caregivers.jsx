@@ -12,7 +12,10 @@ import {
   Pencil,
   Mail,
   Power,
+  ShieldOff,
 } from 'lucide-react';
+import { toast } from 'react-toastify';
+import { confirmAlert } from '../../../utils/swal';
 import AgencyKpiCard from '../../../components/agency/dashboard/AgencyKpiCard';
 import SetCaregiverPasswordDrawer from '../../../components/agency/caregivers/SetCaregiverPasswordDrawer';
 import EditCaregiverDrawer from '../../../components/agency/caregivers/EditCaregiverDrawer';
@@ -125,6 +128,27 @@ export default function Caregivers() {
       loadData();
     } catch {
       // toast in slice
+    }
+  };
+
+  const handleResetTwoFactor = async (caregiver) => {
+    if (!caregiver?.twoFactorEnabled) {
+      toast.info('Two-factor authentication is not enabled for this caregiver.');
+      return;
+    }
+    const confirmed = await confirmAlert({
+      title: 'Reset two-factor authentication?',
+      text: `${caregiver.fullName || 'This caregiver'} can sign in with password only and must set up 2FA again.`,
+      confirmText: 'Reset 2FA',
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await axiosInstance.post(API_ROUTES.AGENCY.CAREGIVERS.RESET_2FA(caregiver.id));
+      toast.success('Two-factor authentication reset');
+      loadData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to reset 2FA');
     }
   };
 
@@ -266,6 +290,13 @@ export default function Caregivers() {
                           className="text-gray-500 hover:bg-amber-50 hover:text-amber-700"
                         >
                           <KeyRound size={16} />
+                        </ActionIconButton>
+                        <ActionIconButton
+                          label="Reset 2FA"
+                          onClick={() => handleResetTwoFactor(caregiver)}
+                          className="text-gray-500 hover:bg-slate-100 hover:text-slate-800"
+                        >
+                          <ShieldOff size={16} />
                         </ActionIconButton>
                         <ActionIconButton
                           label="Send email"

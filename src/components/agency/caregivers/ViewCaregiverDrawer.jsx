@@ -85,6 +85,7 @@ export default function ViewCaregiverDrawer({ open, onClose, caregiver }) {
           />
           <Row label="Date of birth" value={caregiver.dateOfBirth} />
           <Row label="Status" value={caregiver.status} />
+          <Row label="Two-factor auth" value={caregiver.twoFactorEnabled ? 'Enabled' : 'Off'} />
           <Row label="Hired for job" value={caregiver.source_job_title} />
           <Row
             label="Assigned clients"

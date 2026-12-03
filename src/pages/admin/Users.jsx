@@ -12,6 +12,7 @@ import {
   Power,
   Printer,
   Search,
+  ShieldOff,
   Upload,
   UserCheck,
   UserCog,
@@ -433,6 +434,32 @@ export default function Users() {
     }
   };
 
+  const handleResetTwoFactor = async (user) => {
+    if (!user?.id) return;
+    setMenuOpenId('');
+    if (!user.twoFactorEnabled) {
+      toast.info('Two-factor authentication is not enabled for this user.');
+      return;
+    }
+    const confirmed = await confirmAlert({
+      title: 'Reset two-factor authentication?',
+      text: `${user.name || user.fullName || 'This user'} will be able to sign in with password only and must set up 2FA again.`,
+      confirmText: 'Reset 2FA',
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await axiosInstance.post(API_ROUTES.ADMIN.USERS.RESET_2FA(user.id));
+      toast.success('Two-factor authentication reset');
+      setUsers((rows) => rows.map((row) => (
+        row.id === user.id ? { ...row, twoFactorEnabled: false } : row
+      )));
+      setViewUser((prev) => (prev?.id === user.id ? { ...prev, twoFactorEnabled: false } : prev));
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to reset 2FA');
+    }
+  };
+
   const handleStatusToggle = async (user) => {
     setMenuOpenId('');
     if (!agencyId || !user?.id) return;
@@ -758,6 +785,13 @@ export default function Users() {
                                   >
                                     <Power size={14} />
                                     {user.status === 'Active' ? 'Deactivate account' : 'Activate account'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                                    onClick={() => handleResetTwoFactor(user)}
+                                  >
+                                    <ShieldOff size={14} /> Reset 2FA
                                   </button>
                                 </div>
                               ) : null}
@@ -1092,12 +1126,13 @@ export default function Users() {
               <DetailRow label="Agency" value={viewUser.agencyName || selectedAgency?.name} />
               <DetailRow label="Date of birth" value={viewUser.dateOfBirth} />
               <DetailRow label="Status" value={viewUser.status} />
+              <DetailRow label="Two-factor auth" value={viewUser.twoFactorEnabled ? 'Enabled' : 'Off'} />
               <DetailRow
                 label="Joined"
                 value={formatLongDate(viewUser.joinedOn || viewUser.createdAt)}
               />
             </dl>
-            <div className="pt-2">
+            <div className="space-y-2 pt-2">
               <button
                 type="button"
                 disabled={statusUpdatingId === viewUser.id}
@@ -1110,6 +1145,14 @@ export default function Users() {
               >
                 <Power size={15} />
                 {viewUser.status === 'Active' ? 'Deactivate account' : 'Activate account'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleResetTwoFactor(viewUser)}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <ShieldOff size={15} />
+                Reset two-factor authentication
               </button>
             </div>
           </div>

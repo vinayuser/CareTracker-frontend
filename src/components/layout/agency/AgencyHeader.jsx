@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Menu, Search, Mail, Users, UserCheck, CalendarClock, LayoutGrid } from 'lucide-react';
 import { useSelector } from 'react-redux';
 import NotificationBell from '../../notifications/NotificationBell';
+import SessionIdleTimer from '../../auth/SessionIdleTimer';
 import { getAuthUser } from '../../../utils/auth';
 import { ROLE_LABELS, normalizeRole } from '../../../constants/roles';
 import UserMenuDropdown from '../UserMenuDropdown';
@@ -297,7 +298,7 @@ export default function AgencyHeader({ onToggleSidebar, title = 'Dashboard' }) {
       </div>
 
       <div className="ml-auto flex items-center gap-1 sm:gap-2">
-        
+        <SessionIdleTimer />
         <NotificationBell className="[&_button]:p-2.5" />
 
         <div className="ml-1 border-l border-gray-200 pl-3 sm:ml-2 sm:pl-4">

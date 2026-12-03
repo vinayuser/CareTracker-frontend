@@ -10,6 +10,7 @@ import { ROLE_LABELS, ROLES, normalizeRole } from '../constants/roles';
 import AssessorPhotoUpload from '../components/ui/AssessorPhotoUpload';
 import PasswordPolicyHint from '../components/ui/PasswordPolicyHint';
 import AgencySubscriptionCard from '../components/agency/AgencySubscriptionCard';
+import TwoFactorSetupCard from '../components/auth/TwoFactorSetupCard';
 import { normalizeUsername, usernameTakenMessage, validateUsername } from '../utils/usernameValidation';
 import { validatePassword } from '../utils/passwordValidation';
 
@@ -28,7 +29,7 @@ function isEmailLoginId(value = '') {
   return String(value).includes('@');
 }
 
-export default function Profile() {
+export default function Profile({ embedded = false, showTwoFactor = true }) {
   const dispatch = useDispatch();
   const { user, profileSaving, passwordSaving } = useSelector((state) => state.auth);
   const role = normalizeRole(user?.role);
@@ -278,16 +279,22 @@ export default function Profile() {
     return <p className="text-sm text-gray-500">Loading profile…</p>;
   }
 
-  return (
-    <div className="mx-auto max-w-3xl space-y-5">
-      <div>
-        <h1 className="text-xl font-bold text-gray-900">My Profile</h1>
-        <p className="mt-1 text-sm text-gray-500">
-          Update your account details and password.
-        </p>
-      </div>
+  const panelClass = embedded
+    ? 'space-y-4'
+    : 'rounded-xl border border-gray-200 bg-white p-5 shadow-sm';
 
-      <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+  return (
+    <div className={embedded ? 'space-y-6' : 'mx-auto max-w-3xl space-y-5'}>
+      {!embedded ? (
+        <div>
+          <h1 className="text-xl font-bold text-gray-900">My Profile</h1>
+          <p className="mt-1 text-sm text-gray-500">
+            Update your account details and password.
+          </p>
+        </div>
+      ) : null}
+
+      <section className={panelClass}>
         <div className="flex flex-wrap items-center gap-4 border-b border-gray-100 pb-4">
           {profile.profilePic ? (
             <img
@@ -476,7 +483,9 @@ export default function Profile() {
 
       {isAgencyOwner ? <AgencySubscriptionCard /> : null}
 
-      <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+      {showTwoFactor ? <TwoFactorSetupCard /> : null}
+
+      <section className={`${panelClass}${embedded ? ' border-t border-gray-100 pt-6' : ''}`}>
         <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-gray-900">
           <KeyRound size={16} className="text-primary" />
           Change password
