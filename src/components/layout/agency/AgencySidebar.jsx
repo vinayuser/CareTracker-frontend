@@ -30,6 +30,7 @@ import {
   Smartphone,
   ShieldCheck,
   Megaphone,
+  GraduationCap,
   ChevronDown,
 } from 'lucide-react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -70,6 +71,7 @@ const iconMap = {
   Smartphone,
   ShieldCheck,
   Megaphone,
+  GraduationCap,
 };
 
 function canShowNavGroup(item, role) {
@@ -176,13 +178,23 @@ function NestedNavGroup({ item, collapsed }) {
           {visibleChildren.map((child) => {
             const path = ROUTES[child.key];
             if (!path) return null;
+            // Prefer the most specific sibling (e.g. /lms/courses/new over /lms/courses).
+            const isChildActive = (() => {
+              const current = location.pathname;
+              const matchesSelf = current === path || current.startsWith(`${path}/`);
+              if (!matchesSelf) return false;
+              const moreSpecific = childRoutes.filter((sibling) => sibling.startsWith(`${path}/`));
+              return !moreSpecific.some((sibling) => (
+                current === sibling || current.startsWith(`${sibling}/`)
+              ));
+            })();
             return (
               <NavLink
                 key={child.key}
                 to={path}
-                className={({ isActive }) =>
+                className={() =>
                   `block rounded-lg px-3 py-2 text-[12px] font-medium transition-colors ${
-                    isActive
+                    isChildActive
                       ? 'bg-[#0055d4] text-white shadow-sm'
                       : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
                   }`

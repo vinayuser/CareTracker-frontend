@@ -100,6 +100,22 @@ export const AGENCY_NAV_GROUPS = [
     ],
   },
   {
+    title: 'Learning',
+    items: [
+      {
+        key: 'AGENCY_LMS_GROUP',
+        label: 'LMS',
+        icon: 'GraduationCap',
+        moduleKeys: ['AGENCY_LMS_COURSES', 'AGENCY_LMS_BUILDER', 'AGENCY_LMS_BRANDING'],
+        children: [
+          { key: 'AGENCY_LMS_COURSES', label: 'Courses' },
+          { key: 'AGENCY_LMS_BUILDER', label: 'AI Course Builder' },
+          { key: 'AGENCY_LMS_BRANDING', label: 'Certificate branding' },
+        ],
+      },
+    ],
+  },
+  {
     title: 'Administration',
     items: [
       { key: 'AGENCY_SETTINGS', label: 'Settings', icon: 'Settings' },

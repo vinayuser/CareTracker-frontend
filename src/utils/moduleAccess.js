@@ -39,6 +39,8 @@ const PATH_MODULE_PREFIXES = [
   { prefix: '/agency/download-reports', key: 'AGENCY_REPORTS' },
   { prefix: '/agency/reports', key: 'AGENCY_REPORTS' },
   { prefix: '/agency/time-card', key: 'AGENCY_TIME_CARD' },
+  { prefix: '/agency/lms/courses/new', key: 'AGENCY_LMS_BUILDER' },
+  { prefix: '/agency/lms', key: 'AGENCY_LMS_COURSES' },
   { prefix: '/agency/profile', key: null },
   { prefix: '/agency/settings', key: 'AGENCY_SETTINGS' },
   { prefix: '/agency/dashboard', key: 'AGENCY_DASHBOARD' },
@@ -101,15 +103,27 @@ export function canAccessAgencyModule(pathname, role = getUserRole(), user = get
   return getHrModuleAccess(user).includes(moduleKey);
 }
 
+function isLmsNavItem(item) {
+  const keys = item.moduleKeys || (item.children?.length ? item.children.map((c) => c.key) : [item.key]);
+  return keys.some((key) => String(key || '').startsWith('AGENCY_LMS'));
+}
+
 export function filterAgencyNavGroups(role = getUserRole(), user = getAuthUser()) {
   const normalized = normalizeRole(role);
-  if (normalized === ROLES.AGENCY_OWNER) return AGENCY_NAV_GROUPS;
+  const lmsEnabled = Boolean(user?.lmsEnabled);
+
+  const applyLmsGate = (groups) => groups.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => (isLmsNavItem(item) ? lmsEnabled : true)),
+  })).filter((group) => group.items.length > 0);
+
+  if (normalized === ROLES.AGENCY_OWNER) return applyLmsGate(AGENCY_NAV_GROUPS);
 
   const allowed = new Set(
     normalized === ROLES.HR ? getHrModuleAccess(user) : [],
   );
 
-  return AGENCY_NAV_GROUPS.map((group) => ({
+  return applyLmsGate(AGENCY_NAV_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => {
       if (item.children?.length) {
@@ -127,7 +141,7 @@ export function filterAgencyNavGroups(role = getUserRole(), user = getAuthUser()
         )),
       };
     }),
-  })).filter((group) => group.items.length > 0);
+  })).filter((group) => group.items.length > 0));
 }
 
 export function getHomeRouteForHr(user = getAuthUser()) {

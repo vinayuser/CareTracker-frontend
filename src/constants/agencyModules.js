@@ -54,6 +54,10 @@ export const MODULE_GROUPS = [
       'AGENCY_EMAIL_SETTINGS',
     ],
   },
+  {
+    title: 'Learning',
+    keys: ['AGENCY_LMS_COURSES', 'AGENCY_LMS_BUILDER', 'AGENCY_LMS_BRANDING'],
+  },
 ];
 
 export const MODULE_LABELS = {
@@ -86,6 +90,9 @@ export const MODULE_LABELS = {
   AGENCY_EMAIL_LISTS: 'Lists & Segments',
   AGENCY_EMAIL_IMPORT: 'Import Contacts',
   AGENCY_EMAIL_SETTINGS: 'Marketing Settings',
+  AGENCY_LMS_COURSES: 'LMS Courses',
+  AGENCY_LMS_BUILDER: 'AI Course Builder',
+  AGENCY_LMS_BRANDING: 'Certificate branding',
 };
 
 /** Derived from MODULE_GROUPS — do not edit manually */

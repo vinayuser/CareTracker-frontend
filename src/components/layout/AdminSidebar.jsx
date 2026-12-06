@@ -33,6 +33,7 @@ import {
   CircleCheck,
   Clock,
   Inbox,
+  GraduationCap,
 } from 'lucide-react';
 import CareTrackerLogo from '../brand/CareTrackerLogo';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -71,6 +72,7 @@ const iconMap = {
   Archive,
   Clock,
   Inbox,
+  GraduationCap,
 };
 
 function NavGroup({ item, collapsed }) {

@@ -145,6 +145,12 @@ const API_ROUTES = {
     SECURITY: {
       SESSION_POLICY: '/admin/security/session-policy',
     },
+    LMS: {
+      OVERVIEW: '/admin/lms/overview',
+      COURSES: '/admin/lms/courses',
+      ENROLLMENTS: '/admin/lms/enrollments',
+      CERTIFICATES: '/admin/lms/certificates',
+    },
     ENQUIRIES: {
       LIST: '/admin/enquiries',
       DETAIL: (id) => `/admin/enquiries/${id}`,
@@ -321,6 +327,17 @@ const API_ROUTES = {
       EXPORT: '/agency/time-cards/export',
       DETAIL: (id) => `/agency/time-cards/${id}`,
     },
+    LMS: {
+      COURSES: '/agency/lms/courses',
+      COURSE: (id) => `/agency/lms/courses/${id}`,
+      PUBLISH: (id) => `/agency/lms/courses/${id}/publish`,
+      ENROLLMENTS: (id) => `/agency/lms/courses/${id}/enrollments`,
+      SIGN_CERTIFICATE: (id) => `/agency/lms/courses/${id}/certificates/sign`,
+      CERTIFICATE_TEMPLATE: (id) => `/agency/lms/courses/${id}/certificate-template`,
+      CERTIFICATE_ASSET: (id) => `/agency/lms/courses/${id}/certificate-asset`,
+      BRANDING: '/agency/lms/branding',
+      BRANDING_ASSET: '/agency/lms/branding/asset',
+    },
   },
   CAREGIVER: {
     DASHBOARD: '/caregiver/dashboard',
@@ -337,6 +354,19 @@ const API_ROUTES = {
       CHECK_OUT: '/caregiver/visits',
     },
     LEAVES: '/caregiver/leaves',
+    LMS: {
+      COURSES: '/caregiver/lms/courses',
+      CATALOG: '/caregiver/lms/catalog',
+      COURSE: (id) => `/caregiver/lms/courses/${id}`,
+      OVERVIEW: (id) => `/caregiver/lms/courses/${id}/overview`,
+      ENROLL: (id) => `/caregiver/lms/courses/${id}/enroll`,
+      COMPLETE_LESSON: (id, lessonId) => `/caregiver/lms/courses/${id}/lessons/${lessonId}/complete`,
+      ASSESSMENT: (id) => `/caregiver/lms/courses/${id}/assessment`,
+      APPLY_CERTIFICATE: (id) => `/caregiver/lms/courses/${id}/certificate/apply`,
+      PAYMENT_INTENT: (id) => `/caregiver/lms/courses/${id}/payment/intent`,
+      PAYMENT_CONFIRM: (id) => `/caregiver/lms/courses/${id}/payment/confirm`,
+      RATE: (id) => `/caregiver/lms/courses/${id}/rate`,
+    },
   },
   CLIENT: {
     DASHBOARD: '/client/dashboard',

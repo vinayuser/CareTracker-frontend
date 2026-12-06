@@ -60,7 +60,9 @@ export default function CaregiverSidebar() {
       </div>
 
       <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
-        {CAREGIVER_NAV_ITEMS.map(({ key, label, icon, badge, badgeTone }) => {
+        {CAREGIVER_NAV_ITEMS.filter((item) => (
+          item.requiresLms ? Boolean(authUser?.lmsEnabled) : true
+        )).map(({ key, label, icon, badge, badgeTone }) => {
           const Icon = iconMap[icon] ?? Home;
           return (
             <NavLink

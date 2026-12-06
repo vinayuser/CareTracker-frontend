@@ -439,6 +439,11 @@ export default function Agencies() {
                       {initials(item.name).slice(0, 1)}
                     </span>
                     <span className="min-w-0 flex-1 truncate font-medium">{item.name}</span>
+                    {item.lmsEnabled ? (
+                      <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                        LMS
+                      </span>
+                    ) : null}
                     <StatusPill status={item.status} />
                   </button>
                 ))

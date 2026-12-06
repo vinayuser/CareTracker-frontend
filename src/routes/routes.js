@@ -52,6 +52,7 @@ export const ROUTES = {
   // Super admin routes
   ADMIN_DASHBOARD: '/admin/dashboard',
   ADMIN_AGENCIES: '/admin/agencies',
+  ADMIN_LMS: '/admin/lms',
   ADMIN_AGENCY_LIFECYCLE: '/admin/agency-lifecycle',
   ADMIN_INVITATIONS: '/admin/invitations',
   ADMIN_CREATE_INVITATION: '/admin/invitations/create',
@@ -163,6 +164,14 @@ export const ROUTES = {
   AGENCY_EMAIL_SETTINGS: '/agency/marketing/settings',
   AGENCY_BILLING: '/agency/billing',
 
+  AGENCY_LMS: '/agency/lms',
+  AGENCY_LMS_COURSES: '/agency/lms/courses',
+  AGENCY_LMS_BUILDER: '/agency/lms/courses/new',
+  AGENCY_LMS_BRANDING: '/agency/lms/branding',
+  AGENCY_LMS_COURSE_EDIT: '/agency/lms/courses/:id/edit',
+  AGENCY_LMS_COURSE_LESSONS: '/agency/lms/courses/:id/lessons',
+  AGENCY_LMS_COURSE_ENROLLMENTS: '/agency/lms/courses/:id/enrollments',
+
   AGENCY_HR_STAFF: '/agency/hr/staff',
   AGENCY_HR_STAFF_DETAIL: '/agency/hr/staff/:id',
   AGENCY_HIRING_PIPELINE: '/agency/hr/hiring-pipeline',
@@ -193,6 +202,8 @@ export const ROUTES = {
   CAREGIVER_SUMMARY: '/caregiver/summary',
   CAREGIVER_PAYMENTS: '/caregiver/payroll',
   CAREGIVER_TRAINING: '/caregiver/training',
+  CAREGIVER_TRAINING_COURSE_VIEW: '/caregiver/training/:id/view',
+  CAREGIVER_TRAINING_COURSE: '/caregiver/training/:id',
   CAREGIVER_SETTINGS: '/caregiver/settings',
   CAREGIVER_PROFILE: '/caregiver/profile',
 

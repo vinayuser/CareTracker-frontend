@@ -6,4 +6,5 @@ export const CAREGIVER_NAV_ITEMS = [
   { key: 'CAREGIVER_EVV_ENROLLMENTS', label: 'EVV', icon: 'Smartphone' },
   { key: 'CAREGIVER_LEAVES', label: 'Time Off', icon: 'CalendarOff' },
   { key: 'CAREGIVER_PAYMENTS', label: 'Payroll', icon: 'Wallet' },
+  // Training / LMS is agency + admin only for now — caregiver sidebar entry hidden.
 ];

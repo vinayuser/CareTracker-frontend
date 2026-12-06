@@ -19,6 +19,7 @@ import ResetPassword from './pages/auth/ResetPassword';
 import ResetTwoFactor from './pages/auth/ResetTwoFactor';
 import Dashboard from './pages/admin/Dashboard';
 import Agencies from './pages/admin/Agencies';
+import LmsManagement from './pages/admin/LmsManagement';
 import AgencyLifecycle from './pages/admin/AgencyLifecycle';
 import Invitations from './pages/admin/Invitations';
 import SubscriptionPlans from './pages/admin/SubscriptionPlans';
@@ -101,6 +102,14 @@ import CaregiverPayments from './pages/caregiver/Payments';
 import CaregiverEvvEnrollments from './pages/caregiver/EvvEnrollments';
 import CaregiverEvvEnrollmentForm from './pages/caregiver/EvvEnrollmentForm';
 import CaregiverModulePage from './pages/caregiver/CaregiverModulePage';
+import LmsCourses from './pages/agency/lms/LmsCourses';
+import LmsCourseBuilder from './pages/agency/lms/LmsCourseBuilder';
+import LmsLessonEditor from './pages/agency/lms/LmsLessonEditor';
+import LmsCourseEnrollments from './pages/agency/lms/LmsCourseEnrollments';
+import LmsBranding from './pages/agency/lms/LmsBranding';
+import LmsMyCourses from './pages/caregiver/lms/LmsMyCourses';
+import LmsCourseView from './pages/caregiver/lms/LmsCourseView';
+import LmsCoursePlayer from './pages/caregiver/lms/LmsCoursePlayer';
 import ClientDashboard from './pages/client/Dashboard';
 import ClientCarePlans from './pages/client/CarePlans';
 import ClientCarePlanDetail from './pages/client/CarePlanDetail';
@@ -246,6 +255,7 @@ export default function App() {
             <Route element={<AdminLayout />}>
               <Route path={ROUTES.ADMIN_DASHBOARD} element={<Dashboard />} />
               <Route path={ROUTES.ADMIN_AGENCIES} element={<Agencies />} />
+              <Route path={ROUTES.ADMIN_LMS} element={<LmsManagement />} />
               <Route path={ROUTES.ADMIN_AGENCY_LIFECYCLE} element={<AgencyLifecycle />} />
               <Route path={ROUTES.ADMIN_INVITATIONS} element={<Invitations />} />
               <Route
@@ -358,6 +368,13 @@ export default function App() {
               <Route path={ROUTES.AGENCY_SETTINGS} element={<AgencySettings />} />
               <Route path={ROUTES.AGENCY_PROFILE} element={<Profile />} />
               <Route path={ROUTES.AGENCY_BILLING} element={<ClientInvoices />} />
+              <Route path={ROUTES.AGENCY_LMS} element={<Navigate to={ROUTES.AGENCY_LMS_COURSES} replace />} />
+              <Route path={ROUTES.AGENCY_LMS_COURSES} element={<LmsCourses />} />
+              <Route path={ROUTES.AGENCY_LMS_BUILDER} element={<LmsCourseBuilder />} />
+              <Route path={ROUTES.AGENCY_LMS_BRANDING} element={<LmsBranding />} />
+              <Route path={ROUTES.AGENCY_LMS_COURSE_EDIT} element={<LmsLessonEditor />} />
+              <Route path={ROUTES.AGENCY_LMS_COURSE_LESSONS} element={<LmsLessonEditor />} />
+              <Route path={ROUTES.AGENCY_LMS_COURSE_ENROLLMENTS} element={<LmsCourseEnrollments />} />
               <Route path={ROUTES.AGENCY_HR_STAFF} element={<HrStaff />} />
               <Route path={ROUTES.AGENCY_HR_STAFF_DETAIL} element={<HrStaffDetail />} />
               <Route path={ROUTES.AGENCY_HIRING_PIPELINE} element={<HiringPipeline />} />
@@ -401,7 +418,9 @@ export default function App() {
               <Route path={ROUTES.CAREGIVER_SUMMARY} element={<CaregiverSummary />} />
               <Route path={ROUTES.CAREGIVER_PAYMENTS} element={<CaregiverPayments />} />
               <Route path="/caregiver/payments" element={<Navigate to={ROUTES.CAREGIVER_PAYMENTS} replace />} />
-              <Route path={ROUTES.CAREGIVER_TRAINING} element={<CaregiverModulePage />} />
+              <Route path={ROUTES.CAREGIVER_TRAINING} element={<LmsMyCourses />} />
+              <Route path={ROUTES.CAREGIVER_TRAINING_COURSE_VIEW} element={<LmsCourseView />} />
+              <Route path={ROUTES.CAREGIVER_TRAINING_COURSE} element={<LmsCoursePlayer />} />
               <Route path={ROUTES.CAREGIVER_SETTINGS} element={<Profile />} />
               <Route path={ROUTES.CAREGIVER_PROFILE} element={<Profile />} />
             </Route>

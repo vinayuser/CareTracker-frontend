@@ -7,7 +7,7 @@ export const MODULE_GROUPS = [
   { title: 'Overview', keys: ['ADMIN_DASHBOARD'] },
   {
     title: 'Agencies & Access',
-    keys: ['ADMIN_AGENCIES', 'ADMIN_AGENCY_LIFECYCLE', 'ADMIN_INVITATIONS', 'ADMIN_USERS'],
+    keys: ['ADMIN_AGENCIES', 'ADMIN_LMS', 'ADMIN_AGENCY_LIFECYCLE', 'ADMIN_INVITATIONS', 'ADMIN_USERS'],
   },
   {
     title: 'Care Operations',
@@ -45,6 +45,7 @@ export const MODULE_GROUPS = [
 export const MODULE_LABELS = {
   ADMIN_DASHBOARD: 'Dashboard',
   ADMIN_AGENCIES: 'Agencies',
+  ADMIN_LMS: 'LMS Management',
   ADMIN_AGENCY_LIFECYCLE: 'Agency Lifecycle',
   ADMIN_INVITATIONS: 'Invitations',
   ADMIN_USERS: 'Users',

@@ -234,6 +234,7 @@ const agencySlice = createSlice({
             ...state.options[optIndex],
             name: updated.name,
             status: updated.status,
+            lmsEnabled: Boolean(updated.lmsEnabled),
           };
         }
         if (state.agency?.id === updated.id) {
