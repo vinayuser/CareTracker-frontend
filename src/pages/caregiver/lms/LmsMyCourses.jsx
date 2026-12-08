@@ -4,6 +4,7 @@ import {
   Award,
   BookOpen,
   CheckCircle2,
+  ClipboardList,
   Clock3,
   Eye,
   GraduationCap,
@@ -31,6 +32,7 @@ const COVERS = [
 const TABS = [
   { key: 'browse', label: 'Browse' },
   { key: 'learning', label: 'My learning' },
+  { key: 'completed', label: 'Completed' },
   { key: 'certificates', label: 'Certificates' },
 ];
 
@@ -71,6 +73,13 @@ function EmptyState({ icon: Icon, title, text, action }) {
   );
 }
 
+function formatDate(value) {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 function CourseCard({
   course,
   index = 0,
@@ -79,6 +88,7 @@ function CourseCard({
   enrollingId = '',
   onEnroll,
   onOpenCertificate,
+  onViewAssessment,
 }) {
   const courseId = course?.id || enrollment?.courseId;
   const freePreview = Number(course?.pricing?.freePreviewLessons || 0);
@@ -87,11 +97,12 @@ function CourseCard({
   const progress = Number(enrollment?.progressPercent) || 0;
   const certStatus = enrollment?.certificateStatus || 'InProgress';
   const cert = enrollment?.certificate;
+  const passScore = Number(course?.passScore) || 80;
 
   const certLabels = {
     Issued: 'Certificate issued',
     Signed: 'Certificate signed',
-    Pending: 'Awaiting agency review',
+    Pending: 'Certificate approval pending',
     Eligible: 'Ready to apply',
     InProgress: 'In progress',
     NotAvailable: 'Not offered',
@@ -105,35 +116,20 @@ function CourseCard({
         ? { text: 'Not started', className: 'bg-slate-700 text-white' }
         : { text: 'In progress', className: 'bg-sky-500 text-white' };
   }
+  if (mode === 'completed') {
+    statusBadge = { text: 'Completed', className: 'bg-emerald-500 text-white' };
+  }
   if (mode === 'certificates') {
     statusBadge = {
       text: certLabels[certStatus] || certStatus,
       className: certStatus === 'Issued' || certStatus === 'Signed'
         ? 'bg-emerald-500 text-white'
         : certStatus === 'Pending'
-          ? 'bg-sky-500 text-white'
+          ? 'bg-amber-500 text-white'
           : certStatus === 'Eligible'
-            ? 'bg-amber-500 text-white'
+            ? 'bg-sky-500 text-white'
             : 'bg-slate-500 text-white',
     };
-  }
-
-  let primaryLabel = 'Enroll free';
-  if (mode === 'browse') {
-    primaryLabel = course?.pricing?.isPaid
-      ? (freePreview > 0 ? 'Start free preview' : `Buy ${course.priceLabel}`)
-      : 'Enroll free';
-  }
-  if (mode === 'learning') {
-    primaryLabel = needsPayment
-      ? (freePreview > 0 ? 'Continue preview' : 'Pay to unlock')
-      : 'Continue learning';
-  }
-  if (mode === 'certificates') {
-    if (['Issued', 'Signed'].includes(certStatus)) primaryLabel = 'Open certificate';
-    else if (certStatus === 'Pending') primaryLabel = 'Awaiting review';
-    else if (certStatus === 'Eligible') primaryLabel = 'Apply in course';
-    else primaryLabel = 'Continue course';
   }
 
   return (
@@ -146,12 +142,14 @@ function CourseCard({
         />
         <div className="absolute inset-0 bg-gradient-to-t from-slate-900/70 via-slate-900/20 to-transparent" />
         <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
-          <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
-            course?.pricing?.isPaid ? 'bg-white text-primary' : 'bg-emerald-500 text-white'
-          }`}
-          >
-            {course?.priceLabel || 'Free'}
-          </span>
+          {mode !== 'certificates' ? (
+            <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+              course?.pricing?.isPaid ? 'bg-white text-primary' : 'bg-emerald-500 text-white'
+            }`}
+            >
+              {course?.priceLabel || 'Free'}
+            </span>
+          ) : null}
           {statusBadge ? (
             <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${statusBadge.className}`}>
               {statusBadge.text}
@@ -167,83 +165,142 @@ function CourseCard({
       </div>
 
       <div className="flex flex-1 flex-col gap-3 p-4">
-        <p className="line-clamp-2 text-sm text-gray-600">
-          {mode === 'certificates' && cert?.certificateCode
-            ? `Certificate code: ${cert.certificateCode}`
-            : (course?.description || 'Agency training course.')}
-        </p>
-
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-500">
-          <Stars value={course?.rating?.average} count={course?.rating?.count} />
-          <span className="inline-flex items-center gap-1">
-            <Clock3 size={12} /> {course?.durationLabel || `${course?.durationMinutes || 0} min`}
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <ListOrdered size={12} /> {course?.lessonCount || 0} lessons
-          </span>
-          {mode === 'browse' && freePreview > 0 && course?.pricing?.isPaid ? (
-            <span className="font-semibold text-emerald-700">{freePreview} free preview</span>
-          ) : null}
-        </div>
-
-        {(mode === 'learning' || mode === 'certificates') ? (
-          <ProgressBar value={mode === 'certificates' && enrollment?.status === 'Completed' ? 100 : progress} />
-        ) : null}
-
-        {mode === 'certificates' && cert?.recipientName ? (
-          <p className="text-xs text-gray-500">
-            {cert.recipientName}
-            {cert.recipientInitials ? ` · ${cert.recipientInitials}` : ''}
-          </p>
-        ) : null}
-
-        <div className="mt-auto grid grid-cols-2 gap-2 pt-1">
-          <Link
-            to={ROUTES.CAREGIVER_TRAINING_COURSE_VIEW.replace(':id', courseId)}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200 px-2.5 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50"
-          >
-            <Eye size={13} /> View
-          </Link>
-          {mode === 'browse' ? (
-            <button
-              type="button"
-              disabled={enrollingId === courseId}
-              onClick={() => onEnroll?.(course)}
-              className="inline-flex items-center justify-center gap-1 rounded-lg bg-primary px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-60"
-            >
-              {enrollingId === courseId ? <Loader2 size={13} className="animate-spin" /> : <PlayCircle size={13} />}
-              {primaryLabel}
-            </button>
-          ) : mode === 'certificates' && ['Issued', 'Signed'].includes(certStatus) && cert ? (
-            <button
-              type="button"
-              onClick={() => onOpenCertificate?.(enrollment)}
-              className="inline-flex items-center justify-center gap-1 rounded-lg bg-primary px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-primary-hover"
-            >
-              <Award size={13} />
-              Open certificate
-            </button>
-          ) : mode === 'certificates' && certStatus === 'Pending' ? (
-            <button
-              type="button"
-              disabled
-              className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-100 px-2.5 py-2.5 text-xs font-semibold text-slate-500"
-            >
-              <Award size={13} />
-              Awaiting review
-            </button>
-          ) : (
-            <Link
-              to={ROUTES.CAREGIVER_TRAINING_COURSE.replace(':id', courseId)}
-              className="inline-flex items-center justify-center gap-1 rounded-lg bg-primary px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-primary-hover"
-            >
-              {mode === 'certificates' && certStatus === 'Eligible'
-                ? <Award size={13} />
-                : <PlayCircle size={13} />}
-              {primaryLabel}
-            </Link>
-          )}
-        </div>
+        {mode === 'certificates' ? (
+          <>
+            <div className="space-y-1.5 text-sm text-gray-600">
+              {certStatus === 'Pending' ? (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                  Certificate approval pending. Your agency is reviewing your application.
+                </p>
+              ) : null}
+              {certStatus === 'Eligible' ? (
+                <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800">
+                  You are eligible to apply for this certificate from the course player.
+                </p>
+              ) : null}
+              {['Issued', 'Signed'].includes(certStatus) ? (
+                <p className="text-xs text-gray-500">
+                  Issued {formatDate(cert?.issuedAt)}
+                  {cert?.certificateCode ? ` · Code ${cert.certificateCode}` : ''}
+                </p>
+              ) : null}
+              {cert?.recipientName ? (
+                <p className="text-xs text-gray-500">
+                  Recipient: {cert.recipientName}
+                  {cert.recipientInitials ? ` (${cert.recipientInitials})` : ''}
+                </p>
+              ) : null}
+            </div>
+            <div className="mt-auto grid grid-cols-1 gap-2 pt-1">
+              {['Issued', 'Signed'].includes(certStatus) && cert ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenCertificate?.(enrollment)}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-primary px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-primary-hover"
+                >
+                  <Award size={13} />
+                  View certificate
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="inline-flex cursor-not-allowed items-center justify-center gap-1 rounded-lg bg-slate-100 px-2.5 py-2.5 text-xs font-semibold text-slate-400"
+                >
+                  <Award size={13} />
+                  View certificate
+                </button>
+              )}
+            </div>
+          </>
+        ) : mode === 'completed' ? (
+          <>
+            <p className="line-clamp-2 text-sm text-gray-600">
+              {course?.description || 'Course completed successfully.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-500">
+              <span className="inline-flex items-center gap-1">
+                <Clock3 size={12} /> Completed {formatDate(enrollment?.completedAt)}
+              </span>
+              {enrollment?.assessmentSubmitted ? (
+                <span className={`font-semibold ${enrollment.quizPassed ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  Assessment {enrollment.quizScore ?? 0}%
+                  {enrollment.quizPassed ? ' · Passed' : ` · Below ${passScore}%`}
+                </span>
+              ) : (
+                <span className="text-slate-400">No assessment</span>
+              )}
+            </div>
+            <ProgressBar value={100} />
+            <div className="mt-auto grid grid-cols-2 gap-2 pt-1">
+              <Link
+                to={ROUTES.CAREGIVER_TRAINING_COURSE_VIEW.replace(':id', courseId)}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200 px-2.5 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                <Eye size={13} /> View course
+              </Link>
+              <button
+                type="button"
+                disabled={!enrollment?.assessmentSubmitted}
+                onClick={() => onViewAssessment?.(enrollment)}
+                className="inline-flex items-center justify-center gap-1 rounded-lg bg-primary px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+              >
+                <ClipboardList size={13} />
+                View assessment
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="line-clamp-2 text-sm text-gray-600">
+              {course?.description || 'Agency training course.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-500">
+              <Stars value={course?.rating?.average} count={course?.rating?.count} />
+              <span className="inline-flex items-center gap-1">
+                <Clock3 size={12} /> {course?.durationLabel || `${course?.durationMinutes || 0} min`}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <ListOrdered size={12} /> {course?.lessonCount || 0} lessons
+              </span>
+              {mode === 'browse' && freePreview > 0 && course?.pricing?.isPaid ? (
+                <span className="font-semibold text-emerald-700">{freePreview} free preview</span>
+              ) : null}
+            </div>
+            {mode === 'learning' ? <ProgressBar value={progress} /> : null}
+            <div className="mt-auto grid grid-cols-2 gap-2 pt-1">
+              <Link
+                to={ROUTES.CAREGIVER_TRAINING_COURSE_VIEW.replace(':id', courseId)}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200 px-2.5 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                <Eye size={13} /> View
+              </Link>
+              {mode === 'browse' ? (
+                <button
+                  type="button"
+                  disabled={enrollingId === courseId}
+                  onClick={() => onEnroll?.(course)}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-primary px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-60"
+                >
+                  {enrollingId === courseId ? <Loader2 size={13} className="animate-spin" /> : <PlayCircle size={13} />}
+                  {course?.pricing?.isPaid
+                    ? (freePreview > 0 ? 'Start free preview' : `Buy ${course.priceLabel}`)
+                    : 'Enroll free'}
+                </button>
+              ) : (
+                <Link
+                  to={ROUTES.CAREGIVER_TRAINING_COURSE.replace(':id', courseId)}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-primary px-2.5 py-2.5 text-xs font-semibold text-white hover:bg-primary-hover"
+                >
+                  <PlayCircle size={13} />
+                  {needsPayment
+                    ? (freePreview > 0 ? 'Continue preview' : 'Pay to unlock')
+                    : 'Continue learning'}
+                </Link>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </article>
   );
@@ -263,6 +320,7 @@ export default function LmsMyCourses() {
   const [price, setPrice] = useState('All');
   const [sort, setSort] = useState('newest');
   const [openCert, setOpenCert] = useState(null);
+  const [openAssessment, setOpenAssessment] = useState(null);
   const [enrollingId, setEnrollingId] = useState('');
 
   const fetchCatalog = useCallback(async (searchTerm = search) => {
@@ -370,6 +428,10 @@ export default function LmsMyCourses() {
     );
   }
 
+  const assessmentQuestions = openAssessment?.course?.assessment?.questions || [];
+  const assessmentAnswers = openAssessment?.assessmentAnswers || [];
+  const passScore = Number(openAssessment?.course?.passScore) || 80;
+
   return (
     <div className="space-y-4">
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
@@ -379,7 +441,7 @@ export default function LmsMyCourses() {
             <h1 className="text-xl font-bold text-gray-900">Training</h1>
           </div>
           <p className="mt-1 text-sm text-gray-500">
-            Browse courses, track learning progress, and manage certificates.
+            Browse courses, track learning, review completed assessments, and manage certificates.
           </p>
         </div>
 
@@ -389,7 +451,9 @@ export default function LmsMyCourses() {
               ? browseCatalog.length
               : item.key === 'learning'
                 ? inProgress.length
-                : certificateRows.length;
+                : item.key === 'completed'
+                  ? completed.length
+                  : certificateRows.length;
             return (
               <button
                 key={item.key}
@@ -519,12 +583,40 @@ export default function LmsMyCourses() {
               ))}
             </div>
           )}
+        </div>
+      ) : null}
 
-          {completed.length > 0 ? (
-            <p className="text-xs text-gray-500">
-              {completed.length} completed course{completed.length === 1 ? '' : 's'} — see the Certificates tab.
-            </p>
-          ) : null}
+      {!loading && tab === 'completed' ? (
+        <div className="space-y-4">
+          {completed.length === 0 ? (
+            <EmptyState
+              icon={CheckCircle2}
+              title="No completed courses yet"
+              text="Finish a course to review your assessment results here."
+              action={(
+                <button
+                  type="button"
+                  onClick={() => setTab('learning')}
+                  className="mt-4 inline-flex rounded-lg bg-primary px-3.5 py-2 text-sm font-semibold text-white hover:bg-primary-hover"
+                >
+                  My learning
+                </button>
+              )}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {completed.map((row, index) => (
+                <CourseCard
+                  key={`done-${row.id || row.courseId}`}
+                  mode="completed"
+                  course={row.course}
+                  enrollment={row}
+                  index={index}
+                  onViewAssessment={setOpenAssessment}
+                />
+              ))}
+            </div>
+          )}
         </div>
       ) : null}
 
@@ -534,14 +626,14 @@ export default function LmsMyCourses() {
             <EmptyState
               icon={Award}
               title="No certificates yet"
-              text="Complete a course to become eligible for a certificate."
+              text="Complete a course and apply for a certificate to see it here."
               action={(
                 <button
                   type="button"
-                  onClick={() => setTab('learning')}
+                  onClick={() => setTab('completed')}
                   className="mt-4 inline-flex items-center gap-1 rounded-lg bg-primary px-3.5 py-2 text-sm font-semibold text-white hover:bg-primary-hover"
                 >
-                  <CheckCircle2 size={14} /> My learning
+                  <CheckCircle2 size={14} /> Completed
                 </button>
               )}
             />
@@ -559,6 +651,90 @@ export default function LmsMyCourses() {
               ))}
             </div>
           )}
+        </div>
+      ) : null}
+
+      {openAssessment ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:p-6">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-slate-900">Assessment results</p>
+                <p className="text-xs text-slate-500">{openAssessment.course?.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenAssessment(null)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className={`mb-4 rounded-xl border px-4 py-3 text-sm ${
+              openAssessment.quizPassed
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+            }`}
+            >
+              <p className="font-semibold">
+                Score: {openAssessment.quizScore ?? 0}%
+                {' · '}
+                {openAssessment.quizPassed ? 'Passed' : `Below pass mark (${passScore}%)`}
+              </p>
+              <p className="mt-1 text-xs opacity-80">
+                Submitted {formatDate(openAssessment.assessmentSubmittedAt)}
+              </p>
+            </div>
+
+            {assessmentQuestions.length === 0 ? (
+              <p className="text-sm text-slate-500">No assessment questions for this course.</p>
+            ) : (
+              <div className="space-y-3">
+                {assessmentQuestions.map((q, qi) => {
+                  const selected = Number(assessmentAnswers[qi]);
+                  const correct = Number(q.correctIndex);
+                  const isCorrect = selected === correct;
+                  return (
+                    <div key={q.id || qi} className="rounded-xl border border-slate-200 p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-semibold text-slate-900">{qi + 1}. {q.prompt}</p>
+                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          isCorrect ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                        }`}
+                        >
+                          {isCorrect ? 'Correct' : 'Incorrect'}
+                        </span>
+                      </div>
+                      <div className="mt-2 space-y-1">
+                        {(q.options || []).map((opt, oi) => {
+                          const chosen = selected === oi;
+                          const answer = correct === oi;
+                          return (
+                            <p
+                              key={oi}
+                              className={`rounded-lg px-2.5 py-1.5 text-xs ${
+                                answer
+                                  ? 'bg-emerald-50 font-semibold text-emerald-800'
+                                  : chosen
+                                    ? 'bg-rose-50 font-semibold text-rose-800'
+                                    : 'bg-slate-50 text-slate-600'
+                              }`}
+                            >
+                              {opt}
+                              {answer ? ' · Correct answer' : ''}
+                              {chosen && !answer ? ' · Your answer' : ''}
+                              {chosen && answer ? ' · Your answer' : ''}
+                            </p>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       ) : null}
 

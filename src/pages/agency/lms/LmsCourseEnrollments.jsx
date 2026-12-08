@@ -66,6 +66,7 @@ export default function LmsCourseEnrollments() {
   const [signing, setSigning] = useState(false);
   const [tab, setTab] = useState('enrolled');
   const [waivePayment, setWaivePayment] = useState(false);
+  const [historyEnrollment, setHistoryEnrollment] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -112,6 +113,15 @@ export default function LmsCourseEnrollments() {
     if (tab === 'completed') return rows.filter((r) => r.status === 'Completed');
     return rows;
   }, [data, tab]);
+
+  const enrolledAccountIds = useMemo(() => new Set(
+    (data?.items || []).map((row) => String(row.accountId || row.account?.id || '')).filter(Boolean),
+  ), [data]);
+
+  const availableCaregivers = useMemo(
+    () => caregivers.filter((cg) => !enrolledAccountIds.has(String(cg.id || cg._id || ''))),
+    [caregivers, enrolledAccountIds],
+  );
 
   const filtered = items.filter((row) => {
     if (!search.trim()) return true;
@@ -381,13 +391,54 @@ export default function LmsCourseEnrollments() {
                       <div className="mt-1"><ProgressBar value={row.progressPercent} /></div>
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-700">
-                      {row.assessmentSubmitted ? (
-                        <span className={`font-semibold ${row.quizPassed ? 'text-emerald-700' : 'text-amber-700'}`}>
-                          {row.quizScore ?? 0}% {row.quizPassed ? 'pass' : 'below pass'}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">Not submitted</span>
-                      )}
+                      {(() => {
+                        const history = (Array.isArray(row.assessmentHistory)
+                          ? row.assessmentHistory
+                          : Array.isArray(row.assessmentAttempts)
+                            ? row.assessmentAttempts
+                            : []).filter((a) => a.submittedAt);
+                        if (history.length) {
+                          const byAssessment = new Map();
+                          history.forEach((attempt) => {
+                            const key = String(attempt.assessmentId || 'legacy');
+                            const prev = byAssessment.get(key) || { passed: false, title: '', lastScore: null };
+                            byAssessment.set(key, {
+                              passed: prev.passed || Boolean(attempt.passed),
+                              title: attempt.assessmentTitle || prev.title,
+                              lastScore: attempt.score,
+                            });
+                          });
+                          const checkpoints = [...byAssessment.values()];
+                          const passedCount = checkpoints.filter((c) => c.passed).length;
+                          const latest = history[history.length - 1];
+                          return (
+                            <div>
+                              <span className={`font-semibold ${
+                                passedCount === checkpoints.length ? 'text-emerald-700' : 'text-amber-700'
+                              }`}
+                              >
+                                {passedCount}/{checkpoints.length} assessments passed
+                                {latest?.score != null ? ` · last ${latest.score}%` : ''}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setHistoryEnrollment(row)}
+                                className="mt-1 block text-[11px] font-bold text-primary hover:underline"
+                              >
+                                View {history.length} attempt{history.length === 1 ? '' : 's'}
+                              </button>
+                            </div>
+                          );
+                        }
+                        if (row.assessmentSubmitted) {
+                          return (
+                            <span className={`font-semibold ${row.quizPassed ? 'text-emerald-700' : 'text-amber-700'}`}>
+                              {row.quizScore ?? 0}% {row.quizPassed ? 'pass' : 'below pass'}
+                            </span>
+                          );
+                        }
+                        return <span className="text-slate-400">Not submitted</span>;
+                      })()}
                     </td>
                     <td className="px-4 py-3">
                       <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
@@ -395,13 +446,17 @@ export default function LmsCourseEnrollments() {
                           ? 'bg-emerald-50 text-emerald-700'
                           : row.certificateStatus === 'Pending'
                             ? 'bg-amber-50 text-amber-700'
-                            : 'bg-slate-100 text-slate-500'
+                            : row.certificateStatus === 'Eligible'
+                              ? 'bg-sky-50 text-sky-700'
+                              : 'bg-slate-100 text-slate-500'
                       }`}
                       >
                         {row.certificateStatus === 'Pending' ? 'Pending approval'
                           : row.certificateStatus === 'Issued' || row.certificateStatus === 'Signed'
                             ? 'Issued'
-                            : row.certificateStatus === 'Eligible' ? 'Not applied' : '—'}
+                            : row.certificateStatus === 'Eligible' ? 'Ready to issue'
+                              : row.certificateStatus === 'NotAvailable' ? 'Not offered'
+                                : 'Not ready'}
                       </span>
                     </td>
                     <td className="px-4 py-3">
@@ -421,8 +476,16 @@ export default function LmsCourseEnrollments() {
                           <Award size={13} />
                           {row.certificateStatus === 'Pending' ? 'Review & issue' : 'View cert'}
                         </button>
+                      ) : row.certificateStatus === 'Eligible' ? (
+                        <span className="text-xs font-medium text-sky-700">
+                          Waiting for certificate request
+                        </span>
+                      ) : row.certificateStatus === 'NotAvailable' ? (
+                        <span className="text-xs text-slate-400">Certificates disabled</span>
                       ) : (
-                        <span className="text-xs text-slate-300">—</span>
+                        <span className="text-xs text-slate-500">
+                          Complete course & assessments first
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -442,7 +505,11 @@ export default function LmsCourseEnrollments() {
             <div className="mt-3 max-h-44 space-y-1 overflow-auto rounded-xl border border-slate-100 p-2">
               {caregivers.length === 0 ? (
                 <p className="px-2 py-4 text-center text-xs text-slate-500">No caregivers found</p>
-              ) : caregivers.map((cg) => {
+              ) : availableCaregivers.length === 0 ? (
+                <p className="px-2 py-4 text-center text-xs text-slate-500">
+                  All caregivers are already enrolled
+                </p>
+              ) : availableCaregivers.map((cg) => {
                 const cgId = cg.id || cg._id;
                 const checked = selectedIds.includes(cgId);
                 return (
@@ -491,11 +558,71 @@ export default function LmsCourseEnrollments() {
             <Award className="mx-auto text-slate-300" size={28} />
             <p className="mt-2 text-sm font-semibold text-slate-700">Certificates</p>
             <p className="mt-1 text-xs text-slate-500">
-              Use Review & issue / View cert in the table to open the certificate popup.
+              Actions appear when a caregiver finishes and a certificate is pending or issued.
+              In-progress learners show guidance until then.
             </p>
           </div>
         </div>
       </div>
+
+      {historyEnrollment ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:p-5">
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-slate-900">Assessment history</p>
+                <p className="text-xs text-slate-500">{historyEnrollment.candidateName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryEnrollment(null)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {(
+                Array.isArray(historyEnrollment.assessmentHistory)
+                  ? historyEnrollment.assessmentHistory
+                  : historyEnrollment.assessmentAttempts || []
+              )
+                .filter((a) => a.submittedAt)
+                .slice()
+                .sort((a, b) => new Date(a.submittedAt) - new Date(b.submittedAt))
+                .map((attempt, index) => (
+                  <div
+                    key={`${attempt.assessmentId}-${attempt.attemptNumber || index}-${attempt.submittedAt}`}
+                    className="rounded-xl border border-slate-200 px-3 py-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          {attempt.assessmentTitle || 'Assessment'}
+                          {attempt.attemptNumber ? ` · attempt ${attempt.attemptNumber}` : ''}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {attempt.submittedAt
+                            ? new Date(attempt.submittedAt).toLocaleString()
+                            : '—'}
+                        </p>
+                      </div>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        attempt.passed ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                      }`}
+                      >
+                        {attempt.score ?? 0}%
+                        {attempt.passScore != null ? ` / ${attempt.passScore}%` : ''}
+                        {' · '}
+                        {attempt.passed ? 'Passed' : 'Not passed'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {activeEnrollment ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

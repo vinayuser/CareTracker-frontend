@@ -14,6 +14,7 @@ import { toast } from 'react-toastify';
 import axiosInstance from '../../../api/axiosInstance';
 import API_ROUTES from '../../../api/apiRoutes';
 import { ROUTES } from '../../../routes/routes';
+import { htmlToPlainText } from '../../../components/lms/LmsRichTextEditor';
 
 const COVER =
   'https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?auto=format&fit=crop&w=1200&q=70';
@@ -177,7 +178,9 @@ export default function LmsCourseView() {
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-gray-900">{lesson.title}</p>
                       {lesson.description ? (
-                        <p className="mt-0.5 line-clamp-1 text-xs text-gray-500">{lesson.description}</p>
+                        <p className="mt-0.5 line-clamp-1 text-xs text-gray-500">
+                          {htmlToPlainText(lesson.description)}
+                        </p>
                       ) : null}
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">

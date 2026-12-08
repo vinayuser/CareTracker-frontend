@@ -3,37 +3,35 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
-  Bold,
   CheckCircle2,
+  ClipboardList,
   Clock3,
-  Code2,
   Copy,
   Eye,
   FileText,
-  Image as ImageIcon,
-  Italic,
   Link2,
-  List,
-  ListOrdered,
   Loader2,
   PlayCircle,
   Plus,
   Save,
+  Sparkles,
   Trash2,
-  Underline,
   Upload,
-  Video,
+  X,
 } from 'lucide-react';
+import DOMPurify from 'dompurify';
 import { toast } from 'react-toastify';
 import axiosInstance from '../../../api/axiosInstance';
 import API_ROUTES from '../../../api/apiRoutes';
 import { ROUTES } from '../../../routes/routes';
 import { toVideoEmbedUrl } from '../../../utils/videoEmbed';
 import RestrictedVideoPlayer from '../../../components/lms/RestrictedVideoPlayer';
+import LmsRichTextEditor, { htmlPlainLength } from '../../../components/lms/LmsRichTextEditor';
 import LmsCertificateCanvas, {
   CERTIFICATE_BACKGROUNDS,
   CERTIFICATE_THEMES,
 } from '../../../components/lms/LmsCertificateCanvas';
+import LmsTypedSignaturePicker from '../../../components/lms/LmsTypedSignaturePicker';
 
 const field =
   'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-primary/10';
@@ -73,11 +71,20 @@ export default function LmsLessonEditor() {
   const [tab, setTab] = useState('lessons');
   const [contentTab, setContentTab] = useState('builder');
   const [builderSection, setBuilderSection] = useState('introduction');
+  const [previewTab, setPreviewTab] = useState('lesson');
+  const [selectedAssessmentIndex, setSelectedAssessmentIndex] = useState(null);
+  const [assessmentModal, setAssessmentModal] = useState(null);
+  const [assessmentTitleDraft, setAssessmentTitleDraft] = useState('');
+  const [assessmentQuestionCount, setAssessmentQuestionCount] = useState(5);
+  const [generatingAssessment, setGeneratingAssessment] = useState(false);
   const [uploadingCert, setUploadingCert] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState('');
-  const [sigMode, setSigMode] = useState('upload');
-  const certPadRef = useRef(null);
-  const certDrawing = useRef(false);
+  const [uploadingLessonCover, setUploadingLessonCover] = useState(false);
+  const [uploadingDocument, setUploadingDocument] = useState(false);
+  const [sigMode, setSigMode] = useState('type');
+  const lessonCoverInputRef = useRef(null);
+  const lessonDocInputRef = useRef(null);
+  const MAX_DOC_BYTES = 2 * 1024 * 1024;
 
   const load = async () => {
     setLoading(true);
@@ -120,6 +127,253 @@ export default function LmsLessonEditor() {
     }));
   };
 
+  const lessonCoverOf = (lesson, index = 0) => (
+    lesson?.coverImageUrl || THUMBS[index % THUMBS.length] || HERO
+  );
+
+  const courseAssessments = useMemo(() => {
+    if (Array.isArray(course?.assessments) && course.assessments.length) {
+      return course.assessments;
+    }
+    if ((course?.assessment?.questions || []).length) {
+      const last = (course.lessons || [])[(course.lessons || []).length - 1];
+      return [{
+        title: 'Final assessment',
+        afterLessonOrder: Number.isFinite(Number(last?.order))
+          ? Number(last.order)
+          : Math.max(0, (course.lessons || []).length - 1),
+        questions: course.assessment.questions,
+      }];
+    }
+    return [];
+  }, [course]);
+
+  const setCourseAssessments = (next) => {
+    const list = Array.isArray(next) ? next : [];
+    const last = list[list.length - 1];
+    setCourse((prev) => ({
+      ...prev,
+      assessments: list,
+      assessmentRequired: list.length > 0,
+      assessment: { questions: last?.questions || [] },
+    }));
+  };
+
+  const selectedAssessment = selectedAssessmentIndex !== null
+    ? courseAssessments[selectedAssessmentIndex]
+    : null;
+
+  const updateSelectedAssessment = (patch) => {
+    if (selectedAssessmentIndex === null) return;
+    const next = courseAssessments.map((row, index) => (
+      index === selectedAssessmentIndex ? { ...row, ...patch } : row
+    ));
+    setCourseAssessments(next);
+  };
+
+  const updateSelectedAssessmentQuestion = (qi, patch) => {
+    if (!selectedAssessment) return;
+    const questions = [...(selectedAssessment.questions || [])];
+    questions[qi] = { ...questions[qi], ...patch };
+    updateSelectedAssessment({ questions });
+  };
+
+  const removeSelectedAssessment = () => {
+    if (selectedAssessmentIndex === null) return;
+    const next = courseAssessments.filter((_, index) => index !== selectedAssessmentIndex);
+    setCourseAssessments(next);
+    setSelectedAssessmentIndex(null);
+  };
+
+  const openAssessmentModal = (lesson, index) => {
+    const order = Number.isFinite(Number(lesson?.order)) ? Number(lesson.order) : index;
+    setAssessmentModal({ afterLessonOrder: order, lessonTitle: lesson?.title || `Lesson ${index + 1}` });
+    setAssessmentTitleDraft(`Quiz after ${lesson?.title || `Lesson ${index + 1}`}`);
+    setAssessmentQuestionCount(5);
+  };
+
+  const addBlankAssessment = () => {
+    if (!assessmentModal) return;
+    const next = [
+      ...courseAssessments,
+      {
+        title: assessmentTitleDraft.trim() || 'Assessment',
+        afterLessonOrder: assessmentModal.afterLessonOrder,
+        passScore: Number(course?.passScore) || 80,
+        questions: [{ prompt: '', options: ['', '', '', ''], correctIndex: 0 }],
+      },
+    ];
+    setCourseAssessments(next);
+    setSelectedAssessmentIndex(next.length - 1);
+    setAssessmentModal(null);
+    setTab('lessons');
+    toast.success('Assessment added — edit questions, then save');
+  };
+
+  const generateAssessmentWithAi = async () => {
+    if (!assessmentModal || !id) return;
+    const count = Math.min(10, Math.max(1, Number(assessmentQuestionCount) || 5));
+    setGeneratingAssessment(true);
+    try {
+      const response = await axiosInstance.post(API_ROUTES.AGENCY.LMS.GENERATE_ASSESSMENT(id), {
+        afterLessonOrder: assessmentModal.afterLessonOrder,
+        questionCount: count,
+        title: assessmentTitleDraft.trim() || undefined,
+      });
+      const data = response.data?.data || {};
+      const questions = Array.isArray(data.questions) && data.questions.length
+        ? data.questions
+        : [{ prompt: '', options: ['', '', '', ''], correctIndex: 0 }];
+      const next = [
+        ...courseAssessments,
+        {
+          title: data.title || assessmentTitleDraft.trim() || 'Assessment',
+          afterLessonOrder: Number.isFinite(Number(data.afterLessonOrder))
+            ? Number(data.afterLessonOrder)
+            : assessmentModal.afterLessonOrder,
+          passScore: Number(course?.passScore) || 80,
+          questions,
+        },
+      ];
+      setCourseAssessments(next);
+      setSelectedAssessmentIndex(next.length - 1);
+      setAssessmentModal(null);
+      setTab('lessons');
+      toast.success(
+        data.generatedWithAi
+          ? `Generated ${questions.length} AI questions — review and save`
+          : `Added ${questions.length} starter questions — review and save`,
+      );
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to generate assessment');
+    } finally {
+      setGeneratingAssessment(false);
+    }
+  };
+
+  const applyLessonDurationFromVideo = (seconds) => {
+    if (!course || !selected) return;
+    const mins = Math.max(1, Math.ceil(Number(seconds) / 60));
+    const lessonKey = lessonKeyOf(selected, selectedIndex);
+    setCourse((prev) => {
+      const lessonsNext = (prev.lessons || []).map((lesson, index) => (
+        lessonKeyOf(lesson, index) === lessonKey
+          ? { ...lesson, durationMinutes: mins }
+          : lesson
+      ));
+      const total = lessonsNext.reduce((sum, lesson) => sum + (Number(lesson.durationMinutes) || 0), 0);
+      return {
+        ...prev,
+        lessons: lessonsNext,
+        durationMinutes: total || prev.durationMinutes,
+      };
+    });
+  };
+
+  const validateCurrentLessonVideo = () => {
+    if (String(selected?.videoUrl || '').trim()) return true;
+    setContentTab('video');
+    toast.error('Add a video URL for this lesson before saving');
+    return false;
+  };
+
+  const validateAllLessonsHaveVideo = (list = lessons) => {
+    const missing = (list || [])
+      .map((lesson, index) => ({ lesson, index }))
+      .filter(({ lesson }) => !String(lesson?.videoUrl || '').trim());
+    if (!missing.length) return true;
+    const first = missing[0];
+    setSelectedLessonId(lessonKeyOf(first.lesson, first.index));
+    setTab('lessons');
+    setContentTab('video');
+    toast.error(
+      missing.length === 1
+        ? `Add a video URL for "${first.lesson.title || `Lesson ${first.index + 1}`}" before publishing`
+        : `Every lesson needs a video URL before publishing. Missing: ${missing
+          .slice(0, 3)
+          .map(({ lesson, index }) => lesson.title || `Lesson ${index + 1}`)
+          .join(', ')}`,
+    );
+    return false;
+  };
+
+  const uploadLessonDocument = async (file) => {
+    if (!file || !id || !selected) return;
+    if (file.size > MAX_DOC_BYTES) {
+      toast.error('Document must be 2 MB or smaller');
+      return;
+    }
+    const lessonId = selected.id || selected._id || '';
+    if (!lessonId) {
+      toast.info('Save the lesson first, then upload documents');
+      return;
+    }
+    setUploadingDocument(true);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      const qs = new URLSearchParams({ lessonId: String(lessonId) });
+      const response = await axiosInstance.post(
+        `${API_ROUTES.AGENCY.LMS.LESSON_DOCUMENT(id)}?${qs.toString()}`,
+        body,
+        { headers: { 'Content-Type': 'multipart/form-data' } },
+      );
+      const data = response.data?.data;
+      if (data?.lessons) {
+        setCourse(data);
+        const stillSelected = (data.lessons || [])[selectedIndex];
+        if (stillSelected) {
+          setSelectedLessonId(String(stillSelected.id || stillSelected._id || ''));
+        }
+      } else if (data?.resource) {
+        updateLessonField('resources', [...(selected.resources || []), data.resource]);
+      }
+      toast.success('Document uploaded');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to upload document');
+    } finally {
+      setUploadingDocument(false);
+    }
+  };
+
+  const removeLessonResource = (resourceIndex) => {
+    const next = (selected?.resources || []).filter((_, i) => i !== resourceIndex);
+    updateLessonField('resources', next);
+  };
+
+  const uploadLessonCover = async (file) => {
+    if (!file || !id || !selected) return;
+    setUploadingLessonCover(true);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      body.append('assetType', 'image');
+      const lessonId = selected.id || selected._id || '';
+      const qs = new URLSearchParams({ assetType: 'image' });
+      if (lessonId) qs.set('lessonId', String(lessonId));
+      const response = await axiosInstance.post(
+        `${API_ROUTES.AGENCY.LMS.LESSON_COVER(id)}?${qs.toString()}`,
+        body,
+        { headers: { 'Content-Type': 'multipart/form-data' } },
+      );
+      const data = response.data?.data;
+      if (data?.lessons) {
+        setCourse(data);
+        const stillSelected = (data.lessons || [])[selectedIndex];
+        if (stillSelected) {
+          setSelectedLessonId(String(stillSelected.id || stillSelected._id || ''));
+        }
+      } else if (data?.coverImageUrl || data?.coverImagePath) {
+        updateLessonField('coverImageUrl', data.coverImageUrl || data.coverImagePath);
+      }
+      toast.success('Lesson image uploaded');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to upload image');
+    } finally {
+      setUploadingLessonCover(false);
+    }
+  };
+
   const patchCertificate = (patch) => {
     setCourse((prev) => ({
       ...prev,
@@ -157,87 +411,59 @@ export default function LmsLessonEditor() {
     }
   };
 
-  const getCertPadPos = (event) => {
-    const canvas = certPadRef.current;
-    if (!canvas) return { x: 0, y: 0 };
-    const rect = canvas.getBoundingClientRect();
-    const source = event.touches?.[0] || event;
-    return {
-      x: ((source.clientX - rect.left) / rect.width) * canvas.width,
-      y: ((source.clientY - rect.top) / rect.height) * canvas.height,
-    };
-  };
-
-  const startCertDraw = (event) => {
-    event.preventDefault();
-    const canvas = certPadRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!ctx) return;
-    certDrawing.current = true;
-    const { x, y } = getCertPadPos(event);
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-  };
-
-  const moveCertDraw = (event) => {
-    if (!certDrawing.current) return;
-    event.preventDefault();
-    const canvas = certPadRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!ctx) return;
-    const { x, y } = getCertPadPos(event);
-    ctx.lineTo(x, y);
-    ctx.stroke();
-  };
-
-  const endCertDraw = () => {
-    if (!certDrawing.current) return;
-    certDrawing.current = false;
-    const canvas = certPadRef.current;
-    if (!canvas) return;
-    patchCertificate({
-      signatureDataUrl: canvas.toDataURL('image/png'),
-      signatureImagePath: '',
-      signatureImageUrl: '',
-      signatureImageName: '',
-    });
-  };
-
-  const clearCertPad = () => {
-    const canvas = certPadRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (ctx && canvas) ctx.clearRect(0, 0, canvas.width, canvas.height);
-    patchCertificate({
-      signatureDataUrl: '',
-      signatureImagePath: '',
-      signatureImageUrl: '',
-      signatureImageName: '',
-    });
-  };
-
-  const handleSave = async ({ silent = false } = {}) => {
+  const handleSave = async ({ silent = false, requireCurrentVideo = true } = {}) => {
     if (!course) return false;
+    // Only the lesson you're editing must have a video on draft save.
+    if (
+      requireCurrentVideo
+      && tab === 'lessons'
+      && selectedAssessmentIndex === null
+      && selected
+      && !validateCurrentLessonVideo()
+    ) {
+      return false;
+    }
     setSaving(true);
     try {
-      const lessonsPayload = (course.lessons || []).map(({ clientKey, ...lesson }, index) => ({
+      const lessonsPayload = (course.lessons || []).map(({ clientKey, isFreePreview, ...lesson }, index) => ({
         ...lesson,
+        coverImageUrl: lesson.coverImageUrl || '',
+        learningObjectives: Array.isArray(lesson.learningObjectives)
+          ? lesson.learningObjectives.map((o) => String(o || '').trim()).filter(Boolean)
+          : [],
+        keyTopics: Array.isArray(lesson.keyTopics)
+          ? lesson.keyTopics.map((t) => String(t || '').trim()).filter(Boolean)
+          : [],
+        durationMinutes: Math.max(1, Number(lesson.durationMinutes) || 10),
         order: index,
       }));
+      const durationMinutes = lessonsPayload.reduce(
+        (sum, lesson) => sum + (Number(lesson.durationMinutes) || 0),
+        0,
+      ) || Number(course.durationMinutes) || 60;
       const response = await axiosInstance.put(API_ROUTES.AGENCY.LMS.COURSE(id), {
         title: course.title,
         description: course.description,
         category: course.category,
         level: course.level,
         targetAudience: course.targetAudience,
-        durationMinutes: course.durationMinutes,
+        durationMinutes,
         learningFormat: course.learningFormat,
         additionalInstructions: course.additionalInstructions,
         coverImageUrl: course.coverImageUrl,
         learningObjectives: course.learningObjectives,
         lessons: lessonsPayload,
+        assessments: Array.isArray(course.assessments) && course.assessments.length
+          ? course.assessments
+          : (course.assessment?.questions || []).length
+            ? [{
+              title: 'Final assessment',
+              afterLessonOrder: lessonsPayload.length
+                ? Number(lessonsPayload[lessonsPayload.length - 1].order) || lessonsPayload.length - 1
+                : 0,
+              questions: course.assessment.questions,
+            }]
+            : [],
         assessment: course.assessment,
         passScore: course.passScore,
         assessmentRequired: course.assessmentRequired,
@@ -262,9 +488,10 @@ export default function LmsLessonEditor() {
   };
 
   const handlePublish = async () => {
+    if (!validateAllLessonsHaveVideo(course?.lessons || [])) return;
     setPublishing(true);
     try {
-      const saved = await handleSave({ silent: true });
+      const saved = await handleSave({ silent: true, requireCurrentVideo: false });
       if (!saved) return;
       const response = await axiosInstance.post(API_ROUTES.AGENCY.LMS.PUBLISH(id));
       setCourse(response.data?.data);
@@ -287,6 +514,7 @@ export default function LmsLessonEditor() {
       durationMinutes: 10,
       contentHtml: '<p>Add lesson content here.</p>',
       videoUrl: '',
+      coverImageUrl: '',
       keyTopics: [],
       learningObjectives: [],
       resources: [],
@@ -324,7 +552,7 @@ export default function LmsLessonEditor() {
     setSelectedLessonId(lessonKeyOf(next[0], 0));
   };
 
-  const descLen = (selected?.description || '').length;
+  const descLen = htmlPlainLength(selected?.description || '');
 
   if (loading) {
     return (
@@ -395,7 +623,6 @@ export default function LmsLessonEditor() {
           {[
             ['details', 'Course Details'],
             ['lessons', 'Lessons'],
-            ['assessment', 'Assessment'],
             ['certificates', 'Certificates'],
             ['settings', 'Settings'],
           ].map(([key, title]) => (
@@ -437,215 +664,6 @@ export default function LmsLessonEditor() {
               })}
             />
           </div>
-        </div>
-      )}
-
-      {tab === 'assessment' && (
-        <div className="max-w-3xl space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Final assessment</h3>
-              <p className="mt-0.5 text-sm text-slate-500">
-                Add multiple-choice questions. Select the radio next to the correct answer.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                const questions = [...(course.assessment?.questions || [])];
-                questions.push({
-                  prompt: '',
-                  options: ['', '', '', ''],
-                  correctIndex: 0,
-                });
-                setCourse({
-                  ...course,
-                  assessmentRequired: true,
-                  assessment: { ...(course.assessment || {}), questions },
-                });
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2.5 text-sm font-bold text-white hover:bg-primary-hover"
-            >
-              <Plus size={14} /> Add question
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-100 bg-slate-50 px-4 py-3">
-            <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-              Pass score %
-              <input
-                type="number"
-                min={50}
-                max={100}
-                className="w-20 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                value={course.passScore || 80}
-                onChange={(e) => setCourse({ ...course, passScore: Number(e.target.value) || 80 })}
-              />
-            </label>
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                checked={course.assessmentRequired !== false}
-                onChange={(e) => setCourse({ ...course, assessmentRequired: e.target.checked })}
-                className="rounded border-slate-300 text-primary focus:ring-primary"
-              />
-              Assessment required to complete course
-            </label>
-            <span className="text-xs font-semibold text-slate-500">
-              {(course.assessment?.questions || []).length} question
-              {(course.assessment?.questions || []).length === 1 ? '' : 's'}
-            </span>
-          </div>
-
-          {(course.assessment?.questions || []).length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-200 px-4 py-10 text-center">
-              <p className="text-sm font-semibold text-slate-800">No assessment questions yet</p>
-              <p className="mt-1 text-xs text-slate-500">Add a question to require caregivers to pass a quiz.</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setCourse({
-                    ...course,
-                    assessmentRequired: true,
-                    assessment: {
-                      ...(course.assessment || {}),
-                      questions: [{
-                        prompt: '',
-                        options: ['', '', '', ''],
-                        correctIndex: 0,
-                      }],
-                    },
-                  });
-                }}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/5 px-3.5 py-2 text-sm font-semibold text-primary hover:bg-primary/10"
-              >
-                <Plus size={14} /> Add first question
-              </button>
-            </div>
-          ) : null}
-
-          {(course.assessment?.questions || []).map((q, qi) => (
-            <div key={q.id || q._id || qi} className="rounded-xl border border-slate-200 p-4">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-bold tracking-wide text-slate-400 uppercase">Question {qi + 1}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const questions = (course.assessment?.questions || []).filter((_, index) => index !== qi);
-                    setCourse({ ...course, assessment: { ...(course.assessment || {}), questions } });
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50"
-                >
-                  <Trash2 size={12} /> Delete
-                </button>
-              </div>
-              <input
-                className={`${field} mt-2`}
-                value={q.prompt || ''}
-                placeholder="Enter the question…"
-                onChange={(e) => {
-                  const questions = [...(course.assessment?.questions || [])];
-                  questions[qi] = { ...questions[qi], prompt: e.target.value };
-                  setCourse({ ...course, assessment: { ...course.assessment, questions } });
-                }}
-              />
-              <p className="mt-3 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
-                Answer options (select correct)
-              </p>
-              <div className="mt-2 space-y-2">
-                {(q.options || []).map((opt, oi) => (
-                  <div key={oi} className="flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name={`correct-${qi}`}
-                      checked={Number(q.correctIndex) === oi}
-                      onChange={() => {
-                        const questions = [...(course.assessment?.questions || [])];
-                        questions[qi] = { ...questions[qi], correctIndex: oi };
-                        setCourse({ ...course, assessment: { ...course.assessment, questions } });
-                      }}
-                      className="text-primary focus:ring-primary"
-                      title="Mark as correct answer"
-                    />
-                    <input
-                      className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
-                      value={opt}
-                      placeholder={`Option ${oi + 1}`}
-                      onChange={(e) => {
-                        const questions = [...(course.assessment?.questions || [])];
-                        const options = [...(questions[qi].options || [])];
-                        options[oi] = e.target.value;
-                        questions[qi] = { ...questions[qi], options };
-                        setCourse({ ...course, assessment: { ...course.assessment, questions } });
-                      }}
-                    />
-                    {(q.options || []).length > 2 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const questions = [...(course.assessment?.questions || [])];
-                          const options = (questions[qi].options || []).filter((_, index) => index !== oi);
-                          let correctIndex = Number(questions[qi].correctIndex) || 0;
-                          if (oi === correctIndex) correctIndex = 0;
-                          else if (oi < correctIndex) correctIndex -= 1;
-                          questions[qi] = { ...questions[qi], options, correctIndex };
-                          setCourse({ ...course, assessment: { ...course.assessment, questions } });
-                        }}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                        title="Remove option"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const questions = [...(course.assessment?.questions || [])];
-                  const options = [...(questions[qi].options || []), ''];
-                  questions[qi] = { ...questions[qi], options };
-                  setCourse({ ...course, assessment: { ...course.assessment, questions } });
-                }}
-                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-              >
-                <Plus size={12} /> Add option
-              </button>
-            </div>
-          ))}
-
-          {(course.assessment?.questions || []).length > 0 ? (
-            <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-              <button
-                type="button"
-                onClick={() => {
-                  const questions = [...(course.assessment?.questions || [])];
-                  questions.push({
-                    prompt: '',
-                    options: ['', '', '', ''],
-                    correctIndex: 0,
-                  });
-                  setCourse({
-                    ...course,
-                    assessment: { ...(course.assessment || {}), questions },
-                  });
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <Plus size={14} /> Add another question
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSave()}
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2.5 text-sm font-bold text-white hover:bg-primary-hover disabled:opacity-60"
-              >
-                {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                Save assessment
-              </button>
-            </div>
-          ) : null}
         </div>
       )}
 
@@ -815,8 +833,8 @@ export default function LmsLessonEditor() {
               </div>
               <div className="mt-3 flex gap-1 rounded-lg bg-slate-100 p-1">
                 {[
+                  ['type', 'Type signature'],
                   ['upload', 'Upload signature'],
-                  ['draw', 'Draw signature'],
                 ].map(([key, title]) => (
                   <button
                     key={key}
@@ -859,28 +877,16 @@ export default function LmsLessonEditor() {
                   />
                 </label>
               ) : (
-                <div className="mt-3">
-                  <canvas
-                    ref={certPadRef}
-                    width={640}
-                    height={180}
-                    className="h-28 w-full touch-none rounded-xl border border-dashed border-slate-300 bg-white"
-                    onMouseDown={startCertDraw}
-                    onMouseMove={moveCertDraw}
-                    onMouseUp={endCertDraw}
-                    onMouseLeave={endCertDraw}
-                    onTouchStart={startCertDraw}
-                    onTouchMove={moveCertDraw}
-                    onTouchEnd={endCertDraw}
-                  />
-                  <button
-                    type="button"
-                    onClick={clearCertPad}
-                    className="mt-1 text-xs font-semibold text-slate-500 hover:text-slate-800"
-                  >
-                    Clear signature
-                  </button>
-                </div>
+                <LmsTypedSignaturePicker
+                  text={
+                    course.certificateTemplate?.signatureText
+                    || course.certificateTemplate?.signerName
+                    || ''
+                  }
+                  styleId={course.certificateTemplate?.signatureStyleId || 'great-vibes'}
+                  placeholder="e.g. Jane Smith"
+                  onChange={(next) => patchCertificate(next)}
+                />
               )}
             </div>
 
@@ -987,12 +993,6 @@ export default function LmsLessonEditor() {
                 {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
                 Save certificate design
               </button>
-              <Link
-                to={ROUTES.AGENCY_LMS_COURSE_ENROLLMENTS.replace(':id', id)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Issue / sign for enrolled staff
-              </Link>
             </div>
           </div>
 
@@ -1234,7 +1234,12 @@ export default function LmsLessonEditor() {
             <p>
               Lessons: <strong>{(course.lessons || []).length}</strong>
               {' · '}
-              Assessment questions: <strong>{(course.assessment?.questions || []).length}</strong>
+              Assessments:{' '}
+              <strong>
+                {Array.isArray(course.assessments) && course.assessments.length
+                  ? course.assessments.length
+                  : (course.assessment?.questions || []).length ? 1 : 0}
+              </strong>
               {' · '}
               Certificates: <strong>{course.certificateTemplate?.enabled === false ? 'Off' : 'On'}</strong>
             </p>
@@ -1265,8 +1270,8 @@ export default function LmsLessonEditor() {
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 py-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Lesson List</h3>
-                <p className="text-[11px] text-slate-400">Select a lesson to edit</p>
+                <h3 className="text-sm font-bold text-slate-900">Course outline</h3>
+                <p className="text-[11px] text-slate-400">Lessons & assessments</p>
               </div>
               <button
                 type="button"
@@ -1276,35 +1281,77 @@ export default function LmsLessonEditor() {
                 <Plus size={12} /> Add
               </button>
             </div>
-            <div className="max-h-[68vh] space-y-1 overflow-auto p-2">
+            <div className="max-h-[68vh] space-y-2 overflow-auto p-2">
               {lessons.map((lesson, index) => {
                 const key = lessonKeyOf(lesson, index);
                 const active = key === lessonKeyOf(selected, selectedIndex);
+                const lessonOrder = Number.isFinite(Number(lesson.order)) ? Number(lesson.order) : index;
+                const quizzesHere = courseAssessments
+                  .map((row, ai) => ({ row, ai }))
+                  .filter(({ row }) => Number(row.afterLessonOrder) === lessonOrder);
                 return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setSelectedLessonId(key)}
-                    className={`flex w-full items-center gap-3 rounded-xl p-2 text-left transition ${
-                      active ? 'bg-primary/10 ring-1 ring-primary/30' : 'hover:bg-slate-50'
-                    }`}
-                  >
-                    <img
-                      src={THUMBS[index % THUMBS.length]}
-                      alt=""
-                      className="h-12 w-14 shrink-0 rounded-lg object-cover"
-                    />
-                    <div className="min-w-0">
-                      <p className={`truncate text-sm font-semibold ${active ? 'text-primary' : 'text-slate-900'}`}>
-                        {lesson.title}
-                      </p>
-                      <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-400">
-                        <Clock3 size={11} /> {lesson.durationMinutes || 10} min
-                        <span className="mx-0.5">·</span>
-                        {(lesson.keyTopics || []).length || 0} topics
-                      </p>
-                    </div>
-                  </button>
+                  <div key={key} className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedAssessmentIndex(null);
+                        setSelectedLessonId(key);
+                        setPreviewTab('lesson');
+                        setBuilderSection('introduction');
+                      }}
+                      className={`flex w-full items-center gap-3 rounded-xl p-2 text-left transition ${
+                        active && selectedAssessmentIndex === null
+                          ? 'bg-primary/10 ring-1 ring-primary/30'
+                          : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <img
+                        src={lessonCoverOf(lesson, index)}
+                        alt=""
+                        className="h-12 w-14 shrink-0 rounded-lg object-cover"
+                      />
+                      <div className="min-w-0">
+                        <p className={`truncate text-sm font-semibold ${active ? 'text-primary' : 'text-slate-900'}`}>
+                          {lesson.title}
+                        </p>
+                        <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-400">
+                          <Clock3 size={11} /> {lesson.durationMinutes || 10} min
+                          <span className="mx-0.5">·</span>
+                          {(lesson.keyTopics || []).length || 0} topics
+                        </p>
+                      </div>
+                    </button>
+
+                    {quizzesHere.map(({ row, ai }) => (
+                      <button
+                        key={`quiz-${ai}`}
+                        type="button"
+                        onClick={() => setSelectedAssessmentIndex(ai)}
+                        className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left ${
+                          selectedAssessmentIndex === ai
+                            ? 'border-amber-400 bg-amber-100 ring-1 ring-amber-300'
+                            : 'border-amber-200 bg-amber-50 hover:bg-amber-100/80'
+                        }`}
+                      >
+                        <ClipboardList size={13} className="shrink-0 text-amber-700" />
+                        <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-amber-950">
+                          {row.title || `Assessment ${ai + 1}`}
+                        </span>
+                        <span className="text-[10px] font-bold text-amber-800">
+                          {(row.questions || []).length} Q ·{' '}
+                          {Number(row.passScore) > 0 ? row.passScore : (course.passScore || 80)}%
+                        </span>
+                      </button>
+                    ))}
+
+                    <button
+                      type="button"
+                      onClick={() => openAssessmentModal(lesson, index)}
+                      className="flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-amber-300/80 bg-white px-2 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-50"
+                    >
+                      <Plus size={11} /> Add assessment
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -1317,18 +1364,204 @@ export default function LmsLessonEditor() {
                 <Plus size={14} /> Add lesson manually
               </button>
               <p className="text-xs text-slate-500">
-                Total Duration: <span className="font-semibold text-slate-700">{course.durationLabel}</span>
+                Total Duration:{' '}
+                <span className="font-semibold text-slate-700">
+                  {(() => {
+                    const total = lessons.reduce((sum, lesson) => sum + (Number(lesson.durationMinutes) || 0), 0);
+                    if (!total) return course.durationLabel || '—';
+                    if (total < 60) return `${total} min`;
+                    const hours = Math.floor(total / 60);
+                    const rem = total % 60;
+                    if (!rem) return hours === 1 ? '1 Hour' : `${hours} Hours`;
+                    return `${hours}h ${rem}m`;
+                  })()}
+                </span>
               </p>
               <p className="text-xs text-slate-500">
                 Total Lessons: <span className="font-semibold text-slate-700">{lessons.length}</span>
+                {' · '}
+                Assessments: <span className="font-semibold text-slate-700">{courseAssessments.length}</span>
               </p>
             </div>
           </div>
 
           {/* Editor */}
           <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-            {!selected ? (
-              <p className="text-sm text-slate-500">Select a lesson</p>
+            {selectedAssessment ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900">
+                      <ClipboardList size={12} /> Assessment editor
+                    </div>
+                    <h3 className="mt-2 text-sm font-bold text-slate-900">
+                      {selectedAssessment.title || 'Assessment'}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={removeSelectedAssessment}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                  >
+                    <Trash2 size={12} /> Delete
+                  </button>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">Assessment title</label>
+                    <input
+                      className={field}
+                      value={selectedAssessment.title || ''}
+                      onChange={(e) => updateSelectedAssessment({ title: e.target.value })}
+                      placeholder="e.g. Mid-course safety check"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">Pass score %</label>
+                    <input
+                      type="number"
+                      min={50}
+                      max={100}
+                      className={field}
+                      value={
+                        selectedAssessment.passScore === null
+                        || selectedAssessment.passScore === undefined
+                        || selectedAssessment.passScore === ''
+                          ? (course.passScore || 80)
+                          : selectedAssessment.passScore
+                      }
+                      onChange={(e) => updateSelectedAssessment({
+                        passScore: Math.min(100, Math.max(50, Number(e.target.value) || 80)),
+                      })}
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                  <p className="text-sm font-bold text-amber-950">Place after which lesson?</p>
+                  <p className="mt-1 text-xs text-amber-800">
+                    Later lessons stay locked until caregivers pass this quiz.
+                  </p>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {lessons.map((lesson, index) => {
+                      const order = Number.isFinite(Number(lesson.order)) ? Number(lesson.order) : index;
+                      const selectedPlace = Number(selectedAssessment.afterLessonOrder) === order;
+                      return (
+                        <button
+                          key={lessonKeyOf(lesson, index)}
+                          type="button"
+                          onClick={() => updateSelectedAssessment({ afterLessonOrder: order })}
+                          className={`rounded-xl border px-3 py-2.5 text-left ${
+                            selectedPlace
+                              ? 'border-primary bg-white ring-2 ring-primary/20'
+                              : 'border-amber-200/80 bg-white/70 hover:border-primary/40'
+                          }`}
+                        >
+                          <p className="text-xs font-bold text-slate-500">After lesson {index + 1}</p>
+                          <p className="mt-0.5 line-clamp-1 text-sm font-semibold text-slate-900">
+                            {lesson.title || `Lesson ${index + 1}`}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-slate-900">Questions</p>
+                    <button
+                      type="button"
+                      onClick={() => updateSelectedAssessment({
+                        questions: [
+                          ...(selectedAssessment.questions || []),
+                          { prompt: '', options: ['', '', '', ''], correctIndex: 0 },
+                        ],
+                      })}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"
+                    >
+                      <Plus size={12} /> Add question
+                    </button>
+                  </div>
+
+                  {(selectedAssessment.questions || []).map((q, qi) => (
+                    <div key={q.id || q._id || qi} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold tracking-wide text-slate-400 uppercase">
+                          Question {qi + 1}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const questions = (selectedAssessment.questions || [])
+                              .filter((_, index) => index !== qi);
+                            updateSelectedAssessment({ questions });
+                          }}
+                          className="text-xs font-semibold text-rose-600 hover:underline"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                      <input
+                        className={`${field} mt-2`}
+                        value={q.prompt || ''}
+                        placeholder="Enter the question…"
+                        onChange={(e) => updateSelectedAssessmentQuestion(qi, { prompt: e.target.value })}
+                      />
+                      <p className="mt-2 text-[11px] font-semibold text-slate-500">
+                        Options — select the correct answer
+                      </p>
+                      <div className="mt-2 space-y-2">
+                        {(q.options || []).map((opt, oi) => (
+                          <div key={oi} className="flex items-center gap-2">
+                            <input
+                              type="radio"
+                              name={`editor-correct-${selectedAssessmentIndex}-${qi}`}
+                              checked={Number(q.correctIndex) === oi}
+                              onChange={() => updateSelectedAssessmentQuestion(qi, { correctIndex: oi })}
+                              className="text-primary focus:ring-primary"
+                            />
+                            <input
+                              className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm"
+                              value={opt}
+                              placeholder={`Option ${oi + 1}`}
+                              onChange={(e) => {
+                                const options = [...(q.options || [])];
+                                options[oi] = e.target.value;
+                                updateSelectedAssessmentQuestion(qi, { options });
+                              }}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => updateSelectedAssessmentQuestion(qi, {
+                          options: [...(q.options || []), ''],
+                        })}
+                        className="mt-2 text-xs font-semibold text-primary hover:underline"
+                      >
+                        + Add option
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="border-t border-slate-100 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => handleSave({ requireCurrentVideo: false })}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-hover disabled:opacity-60"
+                  >
+                    {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                    Save assessment
+                  </button>
+                </div>
+              </>
+            ) : !selected ? (
+              <p className="text-sm text-slate-500">Select a lesson or assessment</p>
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1350,22 +1583,15 @@ export default function LmsLessonEditor() {
 
                 <div>
                   <label className="mb-1.5 block text-sm font-semibold text-slate-700">Lesson Description</label>
-                  <div className="overflow-hidden rounded-xl border border-slate-200">
-                    <div className="flex flex-wrap gap-0.5 border-b border-slate-100 bg-slate-50 px-2 py-1.5 text-slate-500">
-                      {[Bold, Italic, Underline, List, ListOrdered, Link2, ImageIcon, Video, Code2].map((Icon, i) => (
-                        <button key={i} type="button" className="rounded p-1.5 hover:bg-white hover:text-slate-800" tabIndex={-1}>
-                          <Icon size={14} />
-                        </button>
-                      ))}
-                    </div>
-                    <textarea
-                      className="min-h-[88px] w-full resize-y border-0 px-3.5 py-2.5 text-sm outline-none"
-                      value={selected.description || ''}
-                      maxLength={500}
-                      onChange={(e) => updateLessonField('description', e.target.value.slice(0, 500))}
-                    />
-                  </div>
-                  <p className="mt-1 text-right text-[11px] text-slate-400">{descLen}/500</p>
+                  <LmsRichTextEditor
+                    value={selected.description || ''}
+                    onChange={(html) => updateLessonField('description', html)}
+                    placeholder="Describe what caregivers will learn in this lesson…"
+                    minHeight={96}
+                  />
+                  <p className={`mt-1 text-right text-[11px] ${descLen > 500 ? 'font-semibold text-rose-500' : 'text-slate-400'}`}>
+                    {descLen}/500
+                  </p>
                 </div>
 
                 <div>
@@ -1392,7 +1618,7 @@ export default function LmsLessonEditor() {
                   {contentTab === 'builder' && (
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
                       <div className="space-y-1">
-                        {['introduction', 'topics', 'examples', 'summary'].map((key) => (
+                        {['introduction', 'topics', 'summary'].map((key) => (
                           <button
                             key={key}
                             type="button"
@@ -1426,13 +1652,6 @@ export default function LmsLessonEditor() {
                             placeholder="Write lesson HTML / content…"
                           />
                         )}
-                        {selected.videoUrl ? (
-                          <div className="overflow-hidden rounded-xl bg-slate-900">
-                            <div className="flex aspect-video items-center justify-center text-sm text-white/70">
-                              <PlayCircle size={36} />
-                            </div>
-                          </div>
-                        ) : null}
                       </div>
                     </div>
                   )}
@@ -1440,39 +1659,142 @@ export default function LmsLessonEditor() {
                   {contentTab === 'video' && (
                     <div className="space-y-3">
                       <div>
-                        <label className="mb-1.5 block text-sm font-semibold text-slate-700">Video URL</label>
+                        <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                          Video URL <span className="text-rose-500">*</span>
+                        </label>
                         <input
                           className={field}
                           value={selected.videoUrl || ''}
                           onChange={(e) => updateLessonField('videoUrl', e.target.value)}
                           onBlur={(e) => updateLessonField('videoUrl', toVideoEmbedUrl(e.target.value))}
                           placeholder="Paste YouTube link (watch, youtu.be, or embed)"
+                          required
                         />
                         <p className="mt-1.5 text-xs text-slate-500">
-                          YouTube watch / share links are converted to embed format automatically.
+                          Required. YouTube watch / share links are converted to embed format automatically.
                         </p>
+                        {!String(selected.videoUrl || '').trim() ? (
+                          <p className="mt-1 text-xs font-semibold text-rose-600">
+                            Add a video URL before saving or moving to the next lesson.
+                          </p>
+                        ) : null}
                       </div>
                       {toVideoEmbedUrl(selected.videoUrl) ? (
-                        <RestrictedVideoPlayer url={selected.videoUrl} title="Lesson video preview" />
+                        <RestrictedVideoPlayer
+                          url={selected.videoUrl}
+                          title="Lesson video preview"
+                          onDuration={applyLessonDurationFromVideo}
+                        />
                       ) : null}
+                      {selected.videoUrl ? (
+                        <p className="text-xs text-slate-500">
+                          Duration is set automatically from the video length
+                          {selected.durationMinutes ? ` (${selected.durationMinutes} min)` : ''}.
+                        </p>
+                      ) : (
+                        <p className="text-xs text-slate-500">
+                          Add a video to auto-calculate lesson duration. Until then it defaults to {selected.durationMinutes || 10} min.
+                        </p>
+                      )}
                     </div>
                   )}
 
-                  {contentTab === 'documents' || contentTab === 'resources' ? (
-                    <div>
-                      <label className="mb-1.5 block text-sm font-semibold text-slate-700">Resource links (one URL per line: Name | URL)</label>
-                      <textarea
-                        className={field}
-                        rows={4}
-                        value={(selected.resources || []).map((r) => `${r.name || 'Resource'} | ${r.url || ''}`).join('\n')}
-                        onChange={(e) => {
-                          const resources = e.target.value.split('\n').map((line) => {
-                            const [name, url] = line.split('|').map((s) => s.trim());
-                            return { name: name || 'Resource', url: url || name || '', type: 'link' };
-                          }).filter((r) => r.url);
-                          updateLessonField('resources', resources);
-                        }}
-                      />
+                  {contentTab === 'documents' ? (
+                    <div className="space-y-3">
+                      <div>
+                        <label className="mb-1.5 block text-sm font-semibold text-slate-700">Upload documents</label>
+                        <input
+                          ref={lessonDocInputRef}
+                          type="file"
+                          accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.webp,application/pdf"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (file) uploadLessonDocument(file);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={uploadingDocument}
+                          onClick={() => lessonDocInputRef.current?.click()}
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-primary/40 bg-primary/5 px-3 py-3 text-xs font-bold text-primary hover:bg-primary/10 disabled:opacity-60"
+                        >
+                          {uploadingDocument ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <Upload size={14} />
+                          )}
+                          {uploadingDocument ? 'Uploading…' : 'Upload document'}
+                        </button>
+                        <p className="mt-1.5 text-xs text-slate-500">
+                          PDF, Word, PowerPoint, Excel, or image · Max 2 MB
+                        </p>
+                      </div>
+                      {(selected.resources || []).length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-500">
+                          No documents uploaded yet.
+                        </p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {(selected.resources || []).map((resource, ri) => (
+                            <li
+                              key={`${resource.url}-${ri}`}
+                              className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+                            >
+                              <FileText size={14} className="shrink-0 text-slate-500" />
+                              <a
+                                href={resource.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="min-w-0 flex-1 truncate text-xs font-semibold text-primary hover:underline"
+                              >
+                                {resource.name || 'Document'}
+                              </a>
+                              <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-500">
+                                {resource.type || 'file'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => removeLessonResource(ri)}
+                                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                title="Remove"
+                              >
+                                <X size={14} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ) : null}
+
+                  {contentTab === 'resources' ? (
+                    <div className="space-y-2">
+                      <p className="text-xs text-slate-500">
+                        Documents uploaded for this lesson appear here for caregivers under Resources.
+                      </p>
+                      {(selected.resources || []).length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-500">
+                          No resources yet. Upload files in the Documents tab.
+                        </p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {(selected.resources || []).map((resource, ri) => (
+                            <li key={`${resource.url}-res-${ri}`}>
+                              <a
+                                href={resource.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+                              >
+                                <Link2 size={12} />
+                                {resource.name || resource.url}
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   ) : null}
                 </div>
@@ -1485,43 +1807,36 @@ export default function LmsLessonEditor() {
                     value={(selected.learningObjectives || []).join('\n')}
                     onChange={(e) => updateLessonField(
                       'learningObjectives',
-                      e.target.value.split('\n').map((s) => s.trim()).filter(Boolean),
+                      e.target.value.split('\n'),
                     )}
                     placeholder="One objective per line"
                   />
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <label className="text-sm font-semibold text-slate-700">Duration (min)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    className="w-24 rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                    value={selected.durationMinutes || 10}
-                    onChange={(e) => updateLessonField('durationMinutes', Number(e.target.value) || 10)}
-                  />
+                  <p className="mt-1 text-[11px] text-slate-400">Saved with the draft — one objective per line.</p>
                 </div>
 
                 <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
                   <button
                     type="button"
-                    onClick={handleSave}
-                    className="rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-hover"
+                    disabled={saving}
+                    onClick={async () => {
+                      const hasNext = selectedIndex < lessons.length - 1;
+                      const saved = await handleSave({ silent: hasNext });
+                      if (!saved) return;
+                      if (!hasNext) return;
+                      const next = (course?.lessons || lessons)[selectedIndex + 1]
+                        || lessons[selectedIndex + 1];
+                      if (!next) return;
+                      setSelectedLessonId(lessonKeyOf(next, selectedIndex + 1));
+                      setContentTab('builder');
+                      setBuilderSection('introduction');
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-hover disabled:opacity-60"
                   >
-                    Save Changes
+                    {saving ? <Loader2 size={14} className="animate-spin" /> : null}
+                    {selectedIndex < lessons.length - 1
+                      ? 'Save & move to next lesson'
+                      : 'Save lesson'}
                   </button>
-                  {selectedIndex < lessons.length - 1 ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = lessons[selectedIndex + 1];
-                        setSelectedLessonId(lessonKeyOf(next, selectedIndex + 1));
-                      }}
-                      className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      Next Lesson →
-                    </button>
-                  ) : null}
                 </div>
               </>
             )}
@@ -1530,46 +1845,176 @@ export default function LmsLessonEditor() {
           {/* Preview */}
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-100 px-4 py-3">
-              <h3 className="text-sm font-bold text-slate-900">Lesson Preview</h3>
+              <h3 className="text-sm font-bold text-slate-900">
+                {selectedAssessment ? 'Assessment Preview' : 'Lesson Preview'}
+              </h3>
               <p className="text-[11px] text-slate-400">Learner view</p>
             </div>
-            {selected ? (
+            {selectedAssessment ? (
+              <div className="space-y-3 p-4">
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                  <p className="text-sm font-bold text-amber-950">
+                    {selectedAssessment.title || 'Assessment'}
+                  </p>
+                  <p className="mt-1 text-xs text-amber-800">
+                    {(selectedAssessment.questions || []).length} question
+                    {(selectedAssessment.questions || []).length === 1 ? '' : 's'}
+                    {' · '}Pass mark{' '}
+                    {Number(selectedAssessment.passScore) > 0
+                      ? selectedAssessment.passScore
+                      : (course.passScore || 80)}
+                    %
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  {(selectedAssessment.questions || []).slice(0, 4).map((q, qi) => (
+                    <div key={qi} className="rounded-lg border border-slate-200 p-2.5">
+                      <p className="text-xs font-semibold text-slate-800">
+                        {qi + 1}. {q.prompt || 'Untitled question'}
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {(q.options || []).filter(Boolean).length} options
+                      </p>
+                    </div>
+                  ))}
+                  {(selectedAssessment.questions || []).length > 4 ? (
+                    <p className="text-[11px] text-slate-400">
+                      +{(selectedAssessment.questions || []).length - 4} more questions
+                    </p>
+                  ) : null}
+                </div>
+                <p className="text-[11px] leading-relaxed text-slate-400">
+                  Caregivers must pass this quiz before later lessons unlock.
+                </p>
+              </div>
+            ) : selected ? (
               <div className="space-y-3 p-4">
                 <div className="relative overflow-hidden rounded-xl">
-                  <img src={HERO} alt="" className="aspect-video w-full object-cover" />
+                  <img
+                    src={lessonCoverOf(selected, selectedIndex)}
+                    alt=""
+                    className="aspect-video w-full object-cover"
+                  />
                   <div className="absolute inset-0 flex items-center justify-center bg-slate-900/25">
                     <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/95 text-primary shadow">
                       <PlayCircle size={28} />
                     </span>
                   </div>
+                  <button
+                    type="button"
+                    disabled={uploadingLessonCover}
+                    onClick={() => lessonCoverInputRef.current?.click()}
+                    className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-lg bg-white/95 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 shadow hover:bg-white disabled:opacity-60"
+                  >
+                    {uploadingLessonCover ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <Upload size={12} />
+                    )}
+                    {uploadingLessonCover ? 'Uploading…' : 'Upload image'}
+                  </button>
+                  <input
+                    ref={lessonCoverInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) uploadLessonCover(file);
+                    }}
+                  />
                 </div>
+
                 <div className="flex gap-1 border-b border-slate-100 text-xs font-semibold">
-                  {['Lesson', 'Resources', 'Quiz'].map((t, i) => (
-                    <span key={t} className={`px-2.5 py-1.5 ${i === 0 ? 'border-b-2 border-primary text-primary' : 'text-slate-400'}`}>
-                      {t}
-                    </span>
+                  {[
+                    ['lesson', 'Lesson'],
+                    ['resources', 'Resources'],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setPreviewTab(key)}
+                      className={`px-2.5 py-1.5 ${
+                        previewTab === key
+                          ? 'border-b-2 border-primary text-primary'
+                          : 'text-slate-400 hover:text-slate-600'
+                      }`}
+                    >
+                      {label}
+                    </button>
                   ))}
                 </div>
-                <div>
-                  <p className="text-sm font-bold text-slate-900">About This Lesson</p>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600">{selected.description}</p>
-                </div>
-                <div>
-                  <p className="text-xs font-bold tracking-wide text-slate-400 uppercase">Key Topics</p>
-                  <ul className="mt-1.5 space-y-1">
-                    {(selected.keyTopics || []).map((t) => (
-                      <li key={t} className="flex items-start gap-1.5 text-xs text-slate-700">
-                        <CheckCircle2 size={12} className="mt-0.5 text-emerald-600" /> {t}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                {(selected.learningObjectives || []).length ? (
-                  <div className="rounded-xl border border-amber-100 bg-amber-50 p-3">
-                    <p className="text-xs font-bold text-amber-800">Learning Goal</p>
-                    <p className="mt-1 text-xs text-amber-900">{selected.learningObjectives[0]}</p>
+
+                {previewTab === 'resources' ? (
+                  <div className="space-y-2">
+                    <p className="text-sm font-bold text-slate-900">Resources</p>
+                    {(selected.resources || []).length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        No resources yet. Add them under the Resources tab in the lesson editor.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {(selected.resources || []).map((resource, ri) => (
+                          <li key={`${resource.url}-${ri}`}>
+                            <a
+                              href={resource.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+                            >
+                              <Link2 size={12} />
+                              {resource.name || resource.url}
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
-                ) : null}
+                ) : (
+                  <>
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">About This Lesson</p>
+                      {selected.description ? (
+                        <div
+                          className="prose prose-sm mt-1 max-w-none text-xs leading-relaxed text-slate-600 [&_a]:text-primary [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4"
+                          dangerouslySetInnerHTML={{
+                            __html: DOMPurify.sanitize(selected.description, {
+                              USE_PROFILES: { html: true },
+                            }),
+                          }}
+                        />
+                      ) : (
+                        <p className="mt-1 text-xs text-slate-400">No description yet.</p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold tracking-wide text-slate-400 uppercase">Key Topics</p>
+                      <ul className="mt-1.5 space-y-1">
+                        {(selected.keyTopics || []).map((t) => (
+                          <li key={t} className="flex items-start gap-1.5 text-xs text-slate-700">
+                            <CheckCircle2 size={12} className="mt-0.5 text-emerald-600" /> {t}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    {(selected.learningObjectives || []).filter((o) => String(o || '').trim()).length ? (
+                      <div className="rounded-xl border border-amber-100 bg-amber-50 p-3">
+                        <p className="text-xs font-bold text-amber-800">Learning Goals</p>
+                        <ul className="mt-1.5 space-y-1">
+                          {(selected.learningObjectives || [])
+                            .map((o) => String(o || '').trim())
+                            .filter(Boolean)
+                            .map((objective) => (
+                              <li key={objective} className="text-xs text-amber-900">
+                                {objective}
+                              </li>
+                            ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </>
+                )}
                 <p className="text-[11px] leading-relaxed text-slate-400">
                   Review all lesson content for accuracy and compliance before publishing.
                 </p>
@@ -1578,6 +2023,79 @@ export default function LmsLessonEditor() {
           </div>
         </div>
       )}
+
+      {assessmentModal ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-slate-900">Add assessment</p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Placed after <strong>{assessmentModal.lessonTitle}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !generatingAssessment && setAssessmentModal(null)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className={labelCls}>Assessment title</label>
+                <input
+                  className={field}
+                  value={assessmentTitleDraft}
+                  onChange={(e) => setAssessmentTitleDraft(e.target.value)}
+                  placeholder="e.g. Safety checkpoint"
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Number of questions (max 10)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  className={field}
+                  value={assessmentQuestionCount}
+                  onChange={(e) => setAssessmentQuestionCount(
+                    Math.min(10, Math.max(1, Number(e.target.value) || 1)),
+                  )}
+                />
+              </div>
+            </div>
+
+            <div className="mt-5 grid gap-2">
+              <button
+                type="button"
+                disabled={generatingAssessment}
+                onClick={generateAssessmentWithAi}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-hover disabled:opacity-60"
+              >
+                {generatingAssessment ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Sparkles size={14} />
+                )}
+                {generatingAssessment
+                  ? 'Generating…'
+                  : `Generate with AI (${assessmentQuestionCount})`}
+              </button>
+              <button
+                type="button"
+                disabled={generatingAssessment}
+                onClick={addBlankAssessment}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                <Plus size={14} /> Add blank assessment
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

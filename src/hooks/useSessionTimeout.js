@@ -153,7 +153,16 @@ export default function useSessionTimeout() {
       const token = data.token;
       if (!token) throw new Error('No token returned');
 
-      const nextUser = data.user || user;
+      // Merge onto the existing user so keep-alive never drops flags the UI
+      // depends on (e.g. lmsEnabled for LMS / Training sidebar) if the payload is partial.
+      const nextUser = data.user
+        ? {
+          ...user,
+          ...data.user,
+          lmsEnabled: data.user.lmsEnabled ?? user?.lmsEnabled,
+          moduleAccess: data.user.moduleAccess ?? user?.moduleAccess,
+        }
+        : user;
       if (nextUser) {
         dispatch(loginSuccess({ user: nextUser, token }));
       } else {

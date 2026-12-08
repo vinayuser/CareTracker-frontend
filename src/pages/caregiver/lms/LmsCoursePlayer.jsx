@@ -13,6 +13,7 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
+import DOMPurify from 'dompurify';
 import { toast } from 'react-toastify';
 import axiosInstance from '../../../api/axiosInstance';
 import API_ROUTES from '../../../api/apiRoutes';
@@ -27,8 +28,10 @@ export default function LmsCoursePlayer() {
   const [loading, setLoading] = useState(true);
   const [lessonIndex, setLessonIndex] = useState(0);
   const [contentTab, setContentTab] = useState('content');
+  const [activeAssessmentId, setActiveAssessmentId] = useState('');
   const [answers, setAnswers] = useState([]);
   const [assessmentNotice, setAssessmentNotice] = useState('');
+  const [lastAssessmentResult, setLastAssessmentResult] = useState(null);
   const [applyingCert, setApplyingCert] = useState(false);
   const [ratingStars, setRatingStars] = useState(0);
   const [ratingComment, setRatingComment] = useState('');
@@ -78,11 +81,38 @@ export default function LmsCoursePlayer() {
   const course = payload?.course;
   const enrollment = payload?.enrollment;
   const lessons = course?.lessons || [];
+  const assessments = useMemo(() => {
+    if (Array.isArray(course?.assessments) && course.assessments.length) {
+      return course.assessments;
+    }
+    if ((course?.assessment?.questions || []).length) {
+      const lastOrder = lessons.length
+        ? Number(lessons[lessons.length - 1].order) || lessons.length - 1
+        : 0;
+      return [{
+        id: 'legacy-final',
+        title: 'Final assessment',
+        afterLessonOrder: lastOrder,
+        questions: course.assessment.questions,
+      }];
+    }
+    return [];
+  }, [course, lessons]);
   const lesson = lessons[lessonIndex];
+  const activeAssessment = assessments.find(
+    (row) => String(row.id || row._id) === String(activeAssessmentId),
+  ) || assessments.find(
+    (row) => String(row.id || row._id) === String(enrollment?.pendingAssessmentId || ''),
+  ) || null;
   const completedSet = useMemo(
     () => new Set((enrollment?.completedLessonIds || []).map(String)),
     [enrollment],
   );
+  const passedAssessmentIds = useMemo(() => new Set(
+    (enrollment?.assessmentAttempts || [])
+      .filter((attempt) => attempt.passed)
+      .map((attempt) => String(attempt.assessmentId)),
+  ), [enrollment]);
 
   // Never stay on a locked lesson after payload refresh.
   useEffect(() => {
@@ -92,11 +122,29 @@ export default function LmsCoursePlayer() {
     }
   }, [lessons, lessonIndex, course, enrollment]);
 
+  const openAssessment = (assessmentId = '') => {
+    if (enrollment?.needsPayment) {
+      setShowPayModal(true);
+      return;
+    }
+    setActiveAssessmentId(String(assessmentId || enrollment?.pendingAssessmentId || ''));
+    setAnswers([]);
+    setLastAssessmentResult(null);
+    setAssessmentNotice('');
+    setContentTab('quiz');
+  };
+
   const openLessonOrPay = (index) => {
     const target = lessons[index];
     if (!target) return;
     if (target.locked) {
-      setShowPayModal(true);
+      if (enrollment?.needsPayment) {
+        setShowPayModal(true);
+        return;
+      }
+      toast.info('Pass the previous assessment to unlock this lesson');
+      const pendingId = enrollment?.pendingAssessmentId;
+      if (pendingId) openAssessment(pendingId);
       return;
     }
     setLessonIndex(index);
@@ -120,46 +168,49 @@ export default function LmsCoursePlayer() {
 
   const goNextLesson = async () => {
     if (!lesson || lesson.locked) {
-      setShowPayModal(true);
+      if (enrollment?.needsPayment) setShowPayModal(true);
+      else toast.info('Pass the previous assessment to continue');
       return;
     }
 
     const nextIndex = lessonIndex + 1;
     const nextLesson = lessons[nextIndex];
-    const goingToAssessment = nextIndex >= lessons.length && course?.assessmentRequired;
-
-    if (nextLesson?.locked || (goingToAssessment && enrollment?.needsPayment)) {
-      setShowPayModal(true);
-      return;
-    }
 
     setNavigating(true);
     try {
+      let data = payload;
       // Mark current lesson complete when moving forward.
       if (!completedSet.has(String(lesson.id || lesson._id))) {
         const response = await axiosInstance.post(
           API_ROUTES.CAREGIVER.LMS.COMPLETE_LESSON(id, lesson.id || lesson._id),
         );
-        const data = response.data?.data;
+        data = response.data?.data;
         setPayload(data);
-        const refreshedLessons = data?.course?.lessons || lessons;
-        const refreshedNext = refreshedLessons[nextIndex];
-        if (refreshedNext?.locked) {
-          setShowPayModal(true);
-          setLessonIndex(pickLessonIndex(data?.course, data?.enrollment, lessonIndex));
-          return;
-        }
       }
 
-      if (nextIndex >= lessons.length) {
-        if (course?.assessmentRequired) {
-          if (enrollment?.needsPayment) {
-            setShowPayModal(true);
-            return;
+      const pendingId = data?.pendingAssessmentId
+        || data?.enrollment?.pendingAssessmentId
+        || '';
+      if (pendingId) {
+        openAssessment(pendingId);
+        return;
+      }
+
+      const refreshedLessons = data?.course?.lessons || lessons;
+      const refreshedNext = refreshedLessons[nextIndex];
+      if (refreshedNext?.locked) {
+        if (data?.enrollment?.needsPayment || enrollment?.needsPayment) {
+          setShowPayModal(true);
+        } else {
+          toast.info('Pass the assessment to unlock the next lesson');
+          if (data?.enrollment?.pendingAssessmentId) {
+            openAssessment(data.enrollment.pendingAssessmentId);
           }
-          setContentTab('quiz');
-          return;
         }
+        return;
+      }
+
+      if (nextIndex >= refreshedLessons.length) {
         toast.success('Course lessons finished');
         return;
       }
@@ -179,13 +230,38 @@ export default function LmsCoursePlayer() {
 
   const submitQuiz = async () => {
     try {
-      const response = await axiosInstance.post(API_ROUTES.CAREGIVER.LMS.ASSESSMENT(id), { answers });
+      const assessmentId = activeAssessment?.id || activeAssessment?._id
+        || enrollment?.pendingAssessmentId
+        || '';
+      const response = await axiosInstance.post(API_ROUTES.CAREGIVER.LMS.ASSESSMENT(id), {
+        assessmentId,
+        answers,
+      });
       const data = response.data?.data;
       setPayload(data);
-      const notice = data?.assessment?.message
-        || 'Assessment submitted. Your agency will review your results.';
+      const result = data?.assessment || {};
+      setLastAssessmentResult(result);
+      const notice = result.message || 'Assessment submitted.';
       setAssessmentNotice(notice);
-      toast.success(notice);
+      if (result.passed) {
+        toast.success(notice);
+        if (result.certificateAutoApplied) {
+          // Stay on quiz summary — certificate status is on Certificates tab.
+        } else {
+          const nextUnlocked = (data?.course?.lessons || []).findIndex(
+            (row, index) => index > lessonIndex && !row.locked,
+          );
+          if (nextUnlocked >= 0) {
+            setTimeout(() => {
+              setLessonIndex(nextUnlocked);
+              setContentTab('content');
+            }, 800);
+          }
+        }
+      } else {
+        toast.error(notice);
+        setAnswers([]);
+      }
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to submit assessment');
     }
@@ -243,8 +319,21 @@ export default function LmsCoursePlayer() {
   if (!course) return <p className="text-sm text-rose-600">Course not found</p>;
 
   const progress = enrollment?.progressPercent || 0;
-  const questions = course.assessment?.questions || [];
+  const questions = activeAssessment?.questions || course.assessment?.questions || [];
   const freeUnlockedCount = (lessons || []).filter((l) => !l.locked).length;
+  const outlineItems = useMemo(() => {
+    const items = [];
+    lessons.forEach((row, index) => {
+      items.push({ type: 'lesson', lesson: row, index });
+      const order = Number.isFinite(Number(row.order)) ? Number(row.order) : index;
+      assessments
+        .filter((assessment) => Number(assessment.afterLessonOrder) === order)
+        .forEach((assessment) => {
+          items.push({ type: 'assessment', assessment });
+        });
+    });
+    return items;
+  }, [lessons, assessments]);
   const showFullPaywall = Boolean(enrollment?.needsPayment) && freeUnlockedCount === 0;
 
   if (showFullPaywall) {
@@ -387,7 +476,7 @@ export default function LmsCoursePlayer() {
         ) : null}
         {enrollment?.certificateStatus === 'Pending' ? (
           <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs text-sky-900">
-            Certificate application submitted. Check the <strong>Certificates</strong> section for updates after your agency reviews.
+            Certificate approval pending. Check the <strong>Certificates</strong> tab after your agency reviews and issues it.
           </div>
         ) : null}
         {enrollment?.status === 'Completed' && !enrollment?.ratingStars ? (
@@ -418,10 +507,43 @@ export default function LmsCoursePlayer() {
         <div className="rounded-xl border border-slate-200 bg-white p-3">
           <p className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Course outline</p>
           <div className="mt-1 space-y-1">
-            {lessons.map((l, i) => {
+            {outlineItems.map((item) => {
+              if (item.type === 'assessment') {
+                const assessment = item.assessment;
+                const key = String(assessment.id || assessment._id);
+                const passed = passedAssessmentIds.has(key) || Boolean(assessment.passed);
+                const pending = String(enrollment?.pendingAssessmentId || '') === key;
+                const active = contentTab === 'quiz'
+                  && String(activeAssessment?.id || activeAssessment?._id || '') === key;
+                return (
+                  <button
+                    key={`a-${key}`}
+                    type="button"
+                    onClick={() => openAssessment(key)}
+                    className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left ${
+                      active ? 'bg-primary/10 text-primary' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    {passed
+                      ? <CheckCircle2 size={15} className="mt-0.5 text-emerald-600" />
+                      : pending
+                        ? <Trophy size={15} className="mt-0.5 text-amber-500" />
+                        : <Trophy size={15} className="mt-0.5 text-slate-400" />}
+                    <span>
+                      <span className="block text-sm font-medium">{assessment.title || 'Assessment'}</span>
+                      <span className="text-[11px] text-slate-400">
+                        {passed ? 'Passed' : pending ? 'Required next' : 'Checkpoint'}
+                      </span>
+                    </span>
+                  </button>
+                );
+              }
+
+              const l = item.lesson;
+              const i = item.index;
               const key = String(l.id || l._id);
               const done = completedSet.has(key);
-              const paywalled = Boolean(l.locked);
+              const locked = Boolean(l.locked);
               const active = i === lessonIndex && contentTab === 'content';
               return (
                 <button
@@ -429,11 +551,11 @@ export default function LmsCoursePlayer() {
                   type="button"
                   onClick={() => openLessonOrPay(i)}
                   className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left ${
-                    active ? 'bg-primary/10 text-primary' : paywalled ? 'opacity-60 hover:bg-amber-50' : 'hover:bg-slate-50'
+                    active ? 'bg-primary/10 text-primary' : locked ? 'opacity-60 hover:bg-amber-50' : 'hover:bg-slate-50'
                   }`}
                 >
                   {done ? <CheckCircle2 size={15} className="mt-0.5 text-emerald-600" />
-                    : paywalled ? <Lock size={15} className="mt-0.5 text-slate-400" />
+                    : locked ? <Lock size={15} className="mt-0.5 text-slate-400" />
                       : active ? <Play size={15} className="mt-0.5" />
                         : <Circle size={15} className="mt-0.5 text-slate-300" />}
                   <span>
@@ -441,32 +563,12 @@ export default function LmsCoursePlayer() {
                     <span className="text-[11px] text-slate-400">
                       {l.durationMinutes || 10} min
                       {l.isFreePreview && enrollment?.needsPayment ? ' · Free preview' : ''}
-                      {paywalled ? ' · Locked' : ''}
+                      {locked ? ' · Locked' : ''}
                     </span>
                   </span>
                 </button>
               );
             })}
-            {course.assessmentRequired ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (enrollment?.needsPayment) {
-                    setShowPayModal(true);
-                    return;
-                  }
-                  setContentTab('quiz');
-                }}
-                className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left ${
-                  contentTab === 'quiz' ? 'bg-primary/10 text-primary' : enrollment?.needsPayment ? 'opacity-60 hover:bg-amber-50' : 'hover:bg-slate-50'
-                }`}
-              >
-                {enrollment?.needsPayment
-                  ? <Lock size={15} className="mt-0.5 text-slate-400" />
-                  : <Trophy size={15} className="mt-0.5" />}
-                <span className="text-sm font-medium">Final Assessment</span>
-              </button>
-            ) : null}
           </div>
         </div>
 
@@ -482,7 +584,14 @@ export default function LmsCoursePlayer() {
               <h2 className="mt-4 text-lg font-bold text-slate-900">
                 Lesson {lessonIndex + 1}: {lesson.title}
               </h2>
-              <p className="mt-1 text-sm text-slate-500">{lesson.description}</p>
+              {lesson.description ? (
+                <div
+                  className="prose prose-sm mt-1 max-w-none text-sm text-slate-500 [&_a]:text-primary [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4"
+                  dangerouslySetInnerHTML={{
+                    __html: DOMPurify.sanitize(lesson.description, { USE_PROFILES: { html: true } }),
+                  }}
+                />
+              ) : null}
 
               <div className="mt-4 flex gap-1 border-b border-slate-100">
                 {[['content', 'Lesson Content'], ['resources', 'Resources']].map(([key, label]) => (
@@ -537,11 +646,16 @@ export default function LmsCoursePlayer() {
                   {(() => {
                     const nextIndex = lessonIndex + 1;
                     const nextLesson = lessons[nextIndex];
-                    const goingToAssessment = nextIndex >= lessons.length && course.assessmentRequired;
-                    const nextLocked = Boolean(nextLesson?.locked)
-                      || (goingToAssessment && enrollment?.needsPayment);
+                    const lessonOrder = Number.isFinite(Number(lesson?.order))
+                      ? Number(lesson.order)
+                      : lessonIndex;
+                    const assessmentAfterThis = assessments.find(
+                      (row) => Number(row.afterLessonOrder) === lessonOrder
+                        && !passedAssessmentIds.has(String(row.id || row._id)),
+                    );
+                    const nextLocked = Boolean(nextLesson?.locked) && Boolean(enrollment?.needsPayment);
                     const atStart = lessonIndex <= 0 && contentTab !== 'quiz';
-                    const atEnd = nextIndex >= lessons.length && !course.assessmentRequired;
+                    const atEnd = nextIndex >= lessons.length && !assessmentAfterThis;
 
                     return (
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
@@ -567,10 +681,10 @@ export default function LmsCoursePlayer() {
                           {nextLocked ? <Lock size={14} /> : <ArrowRight size={14} />}
                           {nextLocked
                             ? `Unlock next · ${course.priceLabel || 'Pay'}`
-                            : goingToAssessment
+                            : assessmentAfterThis
                               ? 'Next: Assessment'
                               : atEnd
-                                ? 'Finished'
+                                ? 'Finish lesson'
                                 : 'Next lesson'}
                         </button>
                       </div>
@@ -581,16 +695,37 @@ export default function LmsCoursePlayer() {
             </>
           ) : (
             <div className="space-y-4">
-              <h2 className="text-lg font-bold text-slate-900">Final Assessment</h2>
-              {enrollment?.assessmentSubmitted ? (
+              <h2 className="text-lg font-bold text-slate-900">
+                {activeAssessment?.title || 'Assessment'}
+              </h2>
+              {(lastAssessmentResult?.passed
+                || (activeAssessment
+                  && passedAssessmentIds.has(String(activeAssessment.id || activeAssessment._id)))) ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-                  {assessmentNotice || 'Assessment submitted. Your agency will review your results. Only one attempt is allowed.'}
+                  {assessmentNotice || 'Assessment passed. Continue to the next lesson.'}
+                  {(lastAssessmentResult?.certificateAutoApplied
+                    || enrollment?.certificateStatus === 'Pending') ? (
+                    <p className="mt-1 text-xs">
+                      Certificate request sent — track status under <strong>Certificates</strong>.
+                    </p>
+                  ) : null}
                 </div>
               ) : (
                 <>
-                  <p className="text-sm text-slate-500">
-                    Submit once — your agency reviews the results. Scores are not shown here.
-                  </p>
+                  {lastAssessmentResult && !lastAssessmentResult.passed ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                      {assessmentNotice || 'You did not reach the pass score. Try again to unlock the next lessons.'}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-slate-500">
+                      Pass this assessment to unlock the next lessons.
+                      {` Pass mark: ${
+                        Number(activeAssessment?.passScore) > 0
+                          ? activeAssessment.passScore
+                          : (course.passScore || 80)
+                      }%.`}
+                    </p>
+                  )}
                   {questions.map((q, qi) => (
                     <div key={q.id || qi} className="rounded-lg border border-slate-200 p-4">
                       <p className="text-sm font-semibold text-slate-900">{qi + 1}. {q.prompt}</p>
@@ -618,7 +753,9 @@ export default function LmsCoursePlayer() {
                     onClick={submitQuiz}
                     className="rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-hover"
                   >
-                    Submit assessment
+                    {lastAssessmentResult && !lastAssessmentResult.passed
+                      ? 'Retake assessment'
+                      : 'Submit assessment'}
                   </button>
                 </>
               )}
@@ -646,7 +783,7 @@ export default function LmsCoursePlayer() {
                     </div>
                   ) : enrollment?.certificateStatus === 'Pending' ? (
                     <p className="mt-2 text-xs text-slate-600">
-                      Application received. Check the <strong>Certificates</strong> section for updates after your agency reviews and issues it.
+                      Certificate approval pending. Track status under <strong>Certificates</strong>.
                     </p>
                   ) : enrollment?.certificateStatus === 'Eligible' ? (
                     <>

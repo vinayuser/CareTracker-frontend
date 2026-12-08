@@ -46,11 +46,14 @@ export default function RestrictedVideoPlayer({
   title = 'Lesson video',
   courseId = '',
   lessonId = '',
+  onDuration,
 }) {
   const wrapRef = useRef(null);
   const hostRef = useRef(null);
   const playerRef = useRef(null);
   const resumeAppliedRef = useRef(false);
+  const onDurationRef = useRef(onDuration);
+  onDurationRef.current = onDuration;
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -142,6 +145,24 @@ export default function RestrictedVideoPlayer({
             onReady: (event) => {
               if (cancelled) return;
               setReady(true);
+              if (typeof onDurationRef.current === 'function') {
+                let attempts = 0;
+                const reportDuration = () => {
+                  if (cancelled) return;
+                  try {
+                    const durationSec = Number(event.target.getDuration?.()) || 0;
+                    if (durationSec > 0) {
+                      onDurationRef.current?.(durationSec);
+                      return;
+                    }
+                  } catch {
+                    // ignore
+                  }
+                  attempts += 1;
+                  if (attempts < 10) window.setTimeout(reportDuration, 400);
+                };
+                reportDuration();
+              }
               if (savedSeconds >= 5 && !resumeAppliedRef.current) {
                 try {
                   event.target.seekTo(savedSeconds, true);
