@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   Award,
   CheckCircle2,
@@ -80,9 +82,12 @@ export default function LmsLessonEditor() {
   const [uploadingCert, setUploadingCert] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState('');
   const [uploadingLessonCover, setUploadingLessonCover] = useState(false);
+  const [uploadingCourseCover, setUploadingCourseCover] = useState(false);
   const [uploadingDocument, setUploadingDocument] = useState(false);
+  const [courseActionBusy, setCourseActionBusy] = useState(false);
   const [sigMode, setSigMode] = useState('type');
   const lessonCoverInputRef = useRef(null);
+  const courseCoverInputRef = useRef(null);
   const lessonDocInputRef = useRef(null);
   const MAX_DOC_BYTES = 2 * 1024 * 1024;
 
@@ -374,6 +379,44 @@ export default function LmsLessonEditor() {
     }
   };
 
+  const uploadCourseCover = async (file) => {
+    if (!file || !id) return;
+    setUploadingCourseCover(true);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      body.append('assetType', 'image');
+      const response = await axiosInstance.post(
+        `${API_ROUTES.AGENCY.LMS.LESSON_COVER(id)}?assetType=image`,
+        body,
+        { headers: { 'Content-Type': 'multipart/form-data' } },
+      );
+      const data = response.data?.data;
+      if (data?.id || data?.lessons || data?.title) {
+        setCourse(data);
+      } else if (data?.coverImageUrl) {
+        setCourse((prev) => ({ ...prev, coverImageUrl: data.coverImageUrl }));
+      }
+      toast.success('Course cover updated');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to upload cover image');
+    } finally {
+      setUploadingCourseCover(false);
+    }
+  };
+
+  const courseCoverPreview = (() => {
+    const direct = String(course?.coverImageUrl || '').trim();
+    if (direct && !/unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(direct)) {
+      return direct;
+    }
+    const lessonCover = (course?.lessons || []).find((lesson) => {
+      const url = String(lesson?.coverImageUrl || '').trim();
+      return url && !/unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(url);
+    })?.coverImageUrl;
+    return lessonCover || direct || HERO;
+  })();
+
   const patchCertificate = (patch) => {
     setCourse((prev) => ({
       ...prev,
@@ -504,6 +547,55 @@ export default function LmsLessonEditor() {
     }
   };
 
+  const handleArchiveCourse = async () => {
+    if (!id) return;
+    setCourseActionBusy(true);
+    try {
+      const response = await axiosInstance.put(API_ROUTES.AGENCY.LMS.COURSE(id), {
+        status: 'Archived',
+      });
+      setCourse(response.data?.data);
+      toast.success('Course archived — hidden from caregiver catalog');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to archive course');
+    } finally {
+      setCourseActionBusy(false);
+    }
+  };
+
+  const handleRestoreCourse = async () => {
+    if (!id) return;
+    setCourseActionBusy(true);
+    try {
+      const response = await axiosInstance.put(API_ROUTES.AGENCY.LMS.COURSE(id), {
+        status: 'Draft',
+      });
+      setCourse(response.data?.data);
+      toast.success('Course restored as draft');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to restore course');
+    } finally {
+      setCourseActionBusy(false);
+    }
+  };
+
+  const handleDeleteCourse = async () => {
+    if (!id) return;
+    const ok = window.confirm(
+      `Delete “${course?.title || 'this course'}”? This permanently removes the course, enrollments, and certificates.`,
+    );
+    if (!ok) return;
+    setCourseActionBusy(true);
+    try {
+      await axiosInstance.delete(API_ROUTES.AGENCY.LMS.COURSE(id));
+      toast.success('Course deleted');
+      navigate(ROUTES.AGENCY_LMS_COURSES);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to delete course');
+      setCourseActionBusy(false);
+    }
+  };
+
   const addLesson = () => {
     if (!course) return;
     const clientKey = `temp-${Date.now()}`;
@@ -580,7 +672,9 @@ export default function LmsLessonEditor() {
               <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                 course.status === 'Published'
                   ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                  : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
+                  : course.status === 'Archived'
+                    ? 'bg-slate-100 text-slate-600 ring-1 ring-slate-200'
+                    : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
               }`}
               >
                 {course.status}
@@ -878,11 +972,7 @@ export default function LmsLessonEditor() {
                 </label>
               ) : (
                 <LmsTypedSignaturePicker
-                  text={
-                    course.certificateTemplate?.signatureText
-                    || course.certificateTemplate?.signerName
-                    || ''
-                  }
+                  text={course.certificateTemplate?.signatureText || ''}
                   styleId={course.certificateTemplate?.signatureStyleId || 'great-vibes'}
                   placeholder="e.g. Jane Smith"
                   onChange={(next) => patchCertificate(next)}
@@ -1102,13 +1192,44 @@ export default function LmsLessonEditor() {
           </div>
 
           <div>
-            <label className={labelCls}>Cover image URL</label>
-            <input
-              className={field}
-              value={course.coverImageUrl || ''}
-              onChange={(e) => setCourse({ ...course, coverImageUrl: e.target.value })}
-              placeholder="https://…"
-            />
+            <label className={labelCls}>Course cover image</label>
+            <p className="mb-2 text-xs text-slate-500">
+              Shown on agency and caregiver course cards. Upload a JPG, PNG, or WebP.
+            </p>
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+              <div className="relative aspect-[16/7] bg-slate-100">
+                <img
+                  src={courseCoverPreview}
+                  alt="Course cover"
+                  className="h-full w-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-900/35 to-transparent" />
+                <button
+                  type="button"
+                  disabled={uploadingCourseCover}
+                  onClick={() => courseCoverInputRef.current?.click()}
+                  className="absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-xl bg-white/95 px-3 py-2 text-xs font-bold text-slate-800 shadow hover:bg-white disabled:opacity-60"
+                >
+                  {uploadingCourseCover ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <Upload size={13} />
+                  )}
+                  {uploadingCourseCover ? 'Uploading…' : 'Change cover'}
+                </button>
+                <input
+                  ref={courseCoverInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) uploadCourseCover(file);
+                  }}
+                />
+              </div>
+            </div>
           </div>
 
           <div className="rounded-xl border border-slate-200 p-4">
@@ -1261,6 +1382,45 @@ export default function LmsLessonEditor() {
             {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
             Save settings
           </button>
+
+          <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-4">
+            <p className="text-sm font-bold text-slate-900">Course status</p>
+            <p className="mt-1 text-xs text-slate-600">
+              Archive hides the course from the caregiver catalog. Delete permanently removes it and related enrollments/certificates.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {course.status === 'Archived' ? (
+                <button
+                  type="button"
+                  disabled={courseActionBusy}
+                  onClick={handleRestoreCourse}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  {courseActionBusy ? <Loader2 size={14} className="animate-spin" /> : <ArchiveRestore size={14} />}
+                  Restore to draft
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={courseActionBusy}
+                  onClick={handleArchiveCourse}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  {courseActionBusy ? <Loader2 size={14} className="animate-spin" /> : <Archive size={14} />}
+                  Archive course
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={courseActionBusy}
+                onClick={handleDeleteCourse}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-3.5 py-2 text-sm font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-60"
+              >
+                {courseActionBusy ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                Delete course
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

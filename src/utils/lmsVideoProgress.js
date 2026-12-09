@@ -1,7 +1,39 @@
 const PREFIX = 'caretraqer:lms-video-progress:';
+const WATCHED_PREFIX = 'caretraqer:lms-video-watched:';
 
 export function videoProgressKey(courseId, lessonId) {
   return `${PREFIX}${String(courseId || '')}:${String(lessonId || '')}`;
+}
+
+export function videoWatchedKey(courseId, lessonId) {
+  return `${WATCHED_PREFIX}${String(courseId || '')}:${String(lessonId || '')}`;
+}
+
+/** Mark lesson video as fully watched (or ≥90%). */
+export function markVideoWatched(courseId, lessonId) {
+  try {
+    if (!courseId || !lessonId) return;
+    localStorage.setItem(videoWatchedKey(courseId, lessonId), '1');
+  } catch {
+    // ignore
+  }
+}
+
+export function isVideoWatched(courseId, lessonId) {
+  try {
+    if (!courseId || !lessonId) return false;
+    return localStorage.getItem(videoWatchedKey(courseId, lessonId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function clearVideoWatched(courseId, lessonId) {
+  try {
+    localStorage.removeItem(videoWatchedKey(courseId, lessonId));
+  } catch {
+    // ignore
+  }
 }
 
 export function getSavedVideoProgress(courseId, lessonId) {

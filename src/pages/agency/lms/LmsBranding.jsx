@@ -14,9 +14,11 @@ const EMPTY = {
   agencyName: '',
   logoUrl: '',
   logoName: '',
+  logoSize: 100,
   watermarkUrl: '',
   watermarkName: '',
   watermarkOpacity: 0.12,
+  watermarkSize: 100,
 };
 
 export default function LmsBranding() {
@@ -60,11 +62,13 @@ export default function LmsBranding() {
     }
   };
 
-  const saveOpacity = async () => {
+  const saveBranding = async () => {
     setSaving(true);
     try {
       const res = await axiosInstance.put(API_ROUTES.AGENCY.LMS.BRANDING, {
         watermarkOpacity: branding.watermarkOpacity,
+        logoSize: branding.logoSize,
+        watermarkSize: branding.watermarkSize,
       });
       setBranding({ ...EMPTY, ...(res.data?.data || {}) });
       toast.success('Branding saved');
@@ -83,13 +87,18 @@ export default function LmsBranding() {
     );
   }
 
+  const logoSize = Math.min(200, Math.max(50, Number(branding.logoSize) || 100));
+  const watermarkSize = Math.min(200, Math.max(50, Number(branding.watermarkSize) || 100));
+
   const previewTemplate = {
     title: 'Certificate of Completion',
     bodyText: 'has successfully completed the training requirements for',
     agencyDisplayName: branding.agencyName,
     logoUrl: branding.logoUrl,
+    logoSize,
     watermarkUrl: branding.watermarkUrl,
     watermarkOpacity: branding.watermarkOpacity,
+    watermarkSize,
     theme: 'classic',
     primaryColor: '#0B6E4F',
     accentColor: '#C9A227',
@@ -174,6 +183,50 @@ export default function LmsBranding() {
 
           <div>
             <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+              Logo size ({logoSize}%)
+            </label>
+            <input
+              type="range"
+              min="50"
+              max="200"
+              step="5"
+              value={logoSize}
+              onChange={(e) => setBranding((prev) => ({
+                ...prev,
+                logoSize: Number(e.target.value),
+              }))}
+              className="w-full accent-primary"
+            />
+            <div className="mt-1 flex justify-between text-[11px] text-slate-400">
+              <span>Smaller</span>
+              <span>Larger</span>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+              Watermark size ({watermarkSize}%)
+            </label>
+            <input
+              type="range"
+              min="50"
+              max="200"
+              step="5"
+              value={watermarkSize}
+              onChange={(e) => setBranding((prev) => ({
+                ...prev,
+                watermarkSize: Number(e.target.value),
+              }))}
+              className="w-full accent-primary"
+            />
+            <div className="mt-1 flex justify-between text-[11px] text-slate-400">
+              <span>Smaller</span>
+              <span>Larger</span>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
               Watermark opacity ({Math.round((Number(branding.watermarkOpacity) || 0.12) * 100)}%)
             </label>
             <input
@@ -191,7 +244,7 @@ export default function LmsBranding() {
 
           <button
             type="button"
-            onClick={saveOpacity}
+            onClick={saveBranding}
             disabled={saving}
             className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-hover disabled:opacity-60"
           >

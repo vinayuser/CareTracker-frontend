@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Archive,
+  ArchiveRestore,
   BookOpen,
   Clock3,
   GraduationCap,
   ListOrdered,
+  Loader2,
   Plus,
   Search,
   Sparkles,
   Star,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { toast } from 'react-toastify';
@@ -22,6 +26,18 @@ const COVERS = [
   'https://images.unsplash.com/photo-1584820927498-cfe5211fd8bf?auto=format&fit=crop&w=800&q=70',
   'https://images.unsplash.com/photo-1631815588090-d4bfec5b1ccb?auto=format&fit=crop&w=800&q=70',
 ];
+
+function courseCoverOf(course, index = 0) {
+  const direct = String(course?.coverImageUrl || '').trim();
+  if (direct && !/unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(direct)) {
+    return direct;
+  }
+  const lessonCover = (course?.lessons || []).find((lesson) => {
+    const url = String(lesson?.coverImageUrl || '').trim();
+    return url && !/unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(url);
+  })?.coverImageUrl;
+  return lessonCover || direct || COVERS[index % COVERS.length];
+}
 
 function StatusPill({ status }) {
   const styles = {
@@ -41,6 +57,7 @@ export default function LmsCourses() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('All');
+  const [busyId, setBusyId] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -60,6 +77,42 @@ export default function LmsCourses() {
   };
 
   useEffect(() => { load(); }, [status]);
+
+  const setCourseStatus = async (course, nextStatus) => {
+    const courseId = course?.id || course?._id;
+    if (!courseId) return;
+    setBusyId(String(courseId));
+    try {
+      await axiosInstance.put(API_ROUTES.AGENCY.LMS.COURSE(courseId), {
+        status: nextStatus,
+      });
+      toast.success(nextStatus === 'Archived' ? 'Course archived' : 'Course restored to draft');
+      await load();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to update course');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const deleteCourse = async (course) => {
+    const courseId = course?.id || course?._id;
+    if (!courseId) return;
+    const ok = window.confirm(
+      `Delete “${course.title || 'this course'}”? This permanently removes the course, enrollments, and certificates.`,
+    );
+    if (!ok) return;
+    setBusyId(String(courseId));
+    try {
+      await axiosInstance.delete(API_ROUTES.AGENCY.LMS.COURSE(courseId));
+      toast.success('Course deleted');
+      await load();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to delete course');
+    } finally {
+      setBusyId('');
+    }
+  };
 
   return (
     <div className="-m-1 space-y-5 sm:-m-2">
@@ -141,7 +194,7 @@ export default function LmsCourses() {
             <article key={course.id} className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
               <div className="relative h-36 overflow-hidden">
                 <img
-                  src={course.coverImageUrl || COVERS[index % COVERS.length]}
+                  src={courseCoverOf(course, index)}
                   alt=""
                   className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                 />
@@ -183,6 +236,42 @@ export default function LmsCourses() {
                   >
                     <Users size={12} /> Enrollments
                   </Link>
+                  {course.status === 'Archived' ? (
+                    <button
+                      type="button"
+                      disabled={busyId === String(course.id)}
+                      onClick={() => setCourseStatus(course, 'Draft')}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      {busyId === String(course.id)
+                        ? <Loader2 size={12} className="animate-spin" />
+                        : <ArchiveRestore size={12} />}
+                      Restore
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyId === String(course.id)}
+                      onClick={() => setCourseStatus(course, 'Archived')}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      {busyId === String(course.id)
+                        ? <Loader2 size={12} className="animate-spin" />
+                        : <Archive size={12} />}
+                      Archive
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busyId === String(course.id)}
+                    onClick={() => deleteCourse(course)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 px-3 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-60"
+                  >
+                    {busyId === String(course.id)
+                      ? <Loader2 size={12} className="animate-spin" />
+                      : <Trash2 size={12} />}
+                    Delete
+                  </button>
                 </div>
               </div>
             </article>

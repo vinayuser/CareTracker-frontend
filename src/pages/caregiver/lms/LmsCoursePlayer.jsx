@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -21,6 +21,8 @@ import { ROUTES } from '../../../routes/routes';
 import LmsCourseCheckout from '../../../components/lms/LmsCourseCheckout';
 import RestrictedVideoPlayer from '../../../components/lms/RestrictedVideoPlayer';
 import LmsCertificateCanvas from '../../../components/lms/LmsCertificateCanvas';
+import { getYouTubeVideoId } from '../../../utils/videoEmbed';
+import { isVideoWatched, markVideoWatched } from '../../../utils/lmsVideoProgress';
 
 export default function LmsCoursePlayer() {
   const { id } = useParams();
@@ -38,6 +40,8 @@ export default function LmsCoursePlayer() {
   const [savingRating, setSavingRating] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
   const [navigating, setNavigating] = useState(false);
+  const [watchedTick, setWatchedTick] = useState(0);
+  const completingLessonRef = useRef('');
 
   const pickLessonIndex = (courseData, enrollmentData, preferred = 0) => {
     const list = courseData?.lessons || [];
@@ -122,16 +126,222 @@ export default function LmsCoursePlayer() {
     }
   }, [lessons, lessonIndex, course, enrollment]);
 
-  const openAssessment = (assessmentId = '') => {
+  // Mirror server watched flags into local cache so refresh/resume stays consistent.
+  useEffect(() => {
+    (enrollment?.lessonVideoProgress || []).forEach((row) => {
+      if (row?.watched && row.lessonId) markVideoWatched(id, row.lessonId);
+    });
+  }, [enrollment?.lessonVideoProgress, id]);
+
+  // Must stay above early returns — conditional useMemo crashes the player after load.
+  const outlineItems = useMemo(() => {
+    const items = [];
+    lessons.forEach((row, index) => {
+      items.push({ type: 'lesson', lesson: row, index });
+      const order = Number.isFinite(Number(row.order)) ? Number(row.order) : index;
+      assessments
+        .filter((assessment) => Number(assessment.afterLessonOrder) === order)
+        .forEach((assessment) => {
+          items.push({ type: 'assessment', assessment });
+        });
+    });
+    return items;
+  }, [lessons, assessments]);
+
+  const gateLessonForAssessment = (assessment) => {
+    if (!assessment) return null;
+    const gateOrder = Number(assessment.afterLessonOrder);
+    const gateIndex = lessons.findIndex((row, idx) => {
+      const order = Number.isFinite(Number(row.order)) ? Number(row.order) : idx;
+      return order === gateOrder;
+    });
+    const resolved = gateIndex >= 0 ? gateIndex : gateOrder;
+    return lessons[resolved] || null;
+  };
+
+  const lessonRequiresVideo = (row) => Boolean(getYouTubeVideoId(row?.videoUrl) || row?.videoUrl);
+
+  const getServerVideoProgress = (lessonKey) => (
+    (enrollment?.lessonVideoProgress || []).find(
+      (row) => String(row.lessonId) === String(lessonKey),
+    ) || null
+  );
+
+  const isLessonVideoDone = (row) => {
+    if (!row) return false;
+    if (!lessonRequiresVideo(row)) return true;
+    // watchedTick re-renders outline after the player reports video finished.
+    void watchedTick;
+    const lessonKey = String(row.id || row._id || '');
+    if (completedSet.has(lessonKey)) return true;
+    const serverRow = getServerVideoProgress(lessonKey);
+    if (!serverRow) return false;
+    const duration = Number(serverRow.durationSeconds) || 0;
+    const maxWatched = Number(serverRow.maxWatchedSeconds) || 0;
+    if (serverRow.watched && duration >= 15 && maxWatched / duration >= 0.95) return true;
+    if (duration >= 15 && maxWatched / duration >= 0.95) return true;
+    return false;
+  };
+
+  const syncLessonVideoProgress = async (lessonKey, progress) => {
+    if (!id || !lessonKey) return null;
+    const response = await axiosInstance.post(
+      API_ROUTES.CAREGIVER.LMS.VIDEO_PROGRESS(id, lessonKey),
+      {
+        positionSeconds: progress.positionSeconds,
+        maxWatchedSeconds: progress.maxWatchedSeconds,
+        durationSeconds: progress.durationSeconds,
+        watched: Boolean(progress.watched),
+      },
+      { skipErrorToast: true },
+    );
+    const data = response.data?.data;
+    if (data) setPayload(data);
+    if (progress.watched) markVideoWatched(id, lessonKey);
+    return data;
+  };
+
+  const sortedAssessments = useMemo(
+    () => assessments
+      .slice()
+      .sort((a, b) => Number(a.afterLessonOrder) - Number(b.afterLessonOrder)),
+    [assessments],
+  );
+
+  const isAssessmentUnlocked = (assessment) => {
+    if (!assessment) return false;
+    const key = String(assessment.id || assessment._id || '');
+    if (passedAssessmentIds.has(key) || assessment.passed) return true;
+    if (assessment.unlocked === true) return true;
+
+    const gate = gateLessonForAssessment(assessment);
+    if (!gate) return false;
+
+    // Bound lesson (and every lesson before it) must be completed.
+    const gateIndex = lessons.findIndex(
+      (row) => String(row.id || row._id) === String(gate.id || gate._id),
+    );
+    if (gateIndex < 0) return false;
+    for (let i = 0; i <= gateIndex; i += 1) {
+      if (!completedSet.has(String(lessons[i].id || lessons[i]._id))) return false;
+    }
+
+    // Earlier pathway assessments must already be passed.
+    for (const prior of sortedAssessments) {
+      const priorKey = String(prior.id || prior._id || '');
+      if (priorKey === key) break;
+      if (!passedAssessmentIds.has(priorKey) && !prior.passed) return false;
+    }
+
+    return true;
+  };
+
+  const ensureLessonCompleted = async (row, { quiet = false } = {}) => {
+    if (!row) return false;
+    const lessonKey = String(row.id || row._id || '');
+    if (completedSet.has(lessonKey)) return true;
+    if (lessonRequiresVideo(row) && !isLessonVideoDone(row)) return false;
+    if (completingLessonRef.current === lessonKey) return false;
+    completingLessonRef.current = lessonKey;
+    try {
+      const serverRow = getServerVideoProgress(lessonKey) || {};
+      const response = await axiosInstance.post(
+        API_ROUTES.CAREGIVER.LMS.VIDEO_PROGRESS(id, lessonKey),
+        {
+          positionSeconds: Number(serverRow.positionSeconds) || 0,
+          maxWatchedSeconds: Number(serverRow.maxWatchedSeconds) || 0,
+          durationSeconds: Number(serverRow.durationSeconds) || 0,
+        },
+      );
+      setPayload(response.data?.data);
+      const done = (response.data?.data?.enrollment?.completedLessonIds || [])
+        .some((rowId) => String(rowId) === lessonKey);
+      if (done) markVideoWatched(id, lessonKey);
+      if (!quiet && done) {
+        toast.success('Lesson completed — next step unlocked');
+      }
+      return done;
+    } finally {
+      if (completingLessonRef.current === lessonKey) {
+        completingLessonRef.current = '';
+      }
+    }
+  };
+
+  /** After the lesson video is fully watched, server progress sync unlocks the pathway. */
+  const handleLessonVideoWatched = () => {
+    setWatchedTick((n) => n + 1);
+  };
+
+  const handleVideoProgressSync = async (progress) => {
+    const current = lessons[lessonIndex];
+    if (!current || current.locked) return;
+    const lessonKey = String(current.id || current._id || '');
+    if (!lessonKey) return;
+    try {
+      const wasComplete = completedSet.has(lessonKey);
+      const wasWatched = Boolean(getServerVideoProgress(lessonKey)?.watched);
+      if (progress.watched && completingLessonRef.current === lessonKey) return;
+      if (progress.watched) completingLessonRef.current = lessonKey;
+      const data = await syncLessonVideoProgress(lessonKey, {
+        ...progress,
+        // Never force watched; server validates against duration.
+        watched: false,
+      });
+      setWatchedTick((n) => n + 1);
+      const nowWatched = Boolean(
+        (data?.enrollment?.lessonVideoProgress || []).find(
+          (row) => String(row.lessonId) === lessonKey,
+        )?.watched,
+      );
+      const nowComplete = (data?.enrollment?.completedLessonIds || [])
+        .some((rowId) => String(rowId) === lessonKey);
+      if ((nowWatched || nowComplete) && !wasComplete && !wasWatched) {
+        toast.success('Lesson completed — next step unlocked');
+      }
+    } catch {
+      // keep local cache; next sync retry happens from player
+    } finally {
+      if (completingLessonRef.current === lessonKey) {
+        completingLessonRef.current = '';
+      }
+    }
+  };
+
+  const openAssessment = async (assessmentId = '') => {
     if (enrollment?.needsPayment) {
       setShowPayModal(true);
       return;
     }
-    setActiveAssessmentId(String(assessmentId || enrollment?.pendingAssessmentId || ''));
-    setAnswers([]);
-    setLastAssessmentResult(null);
-    setAssessmentNotice('');
-    setContentTab('quiz');
+    const targetId = String(assessmentId || enrollment?.pendingAssessmentId || '');
+    const assessment = assessments.find(
+      (row) => String(row.id || row._id) === targetId,
+    ) || assessments.find(
+      (row) => String(row.id || row._id) === String(enrollment?.pendingAssessmentId || ''),
+    );
+    if (assessment && !isAssessmentUnlocked(assessment)) {
+      toast.info('Complete the previous lessons and assessments before opening this checkpoint');
+      return;
+    }
+    try {
+      if (assessment) {
+        const gate = gateLessonForAssessment(assessment);
+        if (gate && !completedSet.has(String(gate.id || gate._id))) {
+          const ok = await ensureLessonCompleted(gate);
+          if (!ok) {
+            toast.info('Watch the full lesson video, then continue to unlock this assessment');
+            return;
+          }
+        }
+      }
+      setActiveAssessmentId(targetId);
+      setAnswers([]);
+      setLastAssessmentResult(null);
+      setAssessmentNotice('');
+      setContentTab('quiz');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Unable to open assessment');
+    }
   };
 
   const openLessonOrPay = (index) => {
@@ -142,9 +352,14 @@ export default function LmsCoursePlayer() {
         setShowPayModal(true);
         return;
       }
-      toast.info('Pass the previous assessment to unlock this lesson');
-      const pendingId = enrollment?.pendingAssessmentId;
-      if (pendingId) openAssessment(pendingId);
+      const prev = lessons[index - 1];
+      if (prev && !completedSet.has(String(prev.id || prev._id))) {
+        toast.info('Complete the previous lesson before continuing');
+      } else {
+        toast.info('Pass the previous assessment to unlock this lesson');
+        const pendingId = enrollment?.pendingAssessmentId;
+        if (pendingId) openAssessment(pendingId);
+      }
       return;
     }
     setLessonIndex(index);
@@ -170,6 +385,11 @@ export default function LmsCoursePlayer() {
     if (!lesson || lesson.locked) {
       if (enrollment?.needsPayment) setShowPayModal(true);
       else toast.info('Pass the previous assessment to continue');
+      return;
+    }
+
+    if (!isLessonVideoDone(lesson)) {
+      toast.info('Watch the full lesson video before continuing');
       return;
     }
 
@@ -321,19 +541,6 @@ export default function LmsCoursePlayer() {
   const progress = enrollment?.progressPercent || 0;
   const questions = activeAssessment?.questions || course.assessment?.questions || [];
   const freeUnlockedCount = (lessons || []).filter((l) => !l.locked).length;
-  const outlineItems = useMemo(() => {
-    const items = [];
-    lessons.forEach((row, index) => {
-      items.push({ type: 'lesson', lesson: row, index });
-      const order = Number.isFinite(Number(row.order)) ? Number(row.order) : index;
-      assessments
-        .filter((assessment) => Number(assessment.afterLessonOrder) === order)
-        .forEach((assessment) => {
-          items.push({ type: 'assessment', assessment });
-        });
-    });
-    return items;
-  }, [lessons, assessments]);
   const showFullPaywall = Boolean(enrollment?.needsPayment) && freeUnlockedCount === 0;
 
   if (showFullPaywall) {
@@ -512,7 +719,12 @@ export default function LmsCoursePlayer() {
                 const assessment = item.assessment;
                 const key = String(assessment.id || assessment._id);
                 const passed = passedAssessmentIds.has(key) || Boolean(assessment.passed);
-                const pending = String(enrollment?.pendingAssessmentId || '') === key;
+                const unlocked = isAssessmentUnlocked(assessment);
+                const pending = unlocked && (
+                  String(enrollment?.pendingAssessmentId || '') === key
+                  || (!passed && unlocked)
+                );
+                const locked = !passed && !unlocked;
                 const active = contentTab === 'quiz'
                   && String(activeAssessment?.id || activeAssessment?._id || '') === key;
                 return (
@@ -521,18 +733,30 @@ export default function LmsCoursePlayer() {
                     type="button"
                     onClick={() => openAssessment(key)}
                     className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left ${
-                      active ? 'bg-primary/10 text-primary' : 'hover:bg-slate-50'
+                      active
+                        ? 'bg-primary/10 text-primary'
+                        : locked
+                          ? 'opacity-60 hover:bg-amber-50'
+                          : 'hover:bg-slate-50'
                     }`}
                   >
                     {passed
                       ? <CheckCircle2 size={15} className="mt-0.5 text-emerald-600" />
-                      : pending
-                        ? <Trophy size={15} className="mt-0.5 text-amber-500" />
-                        : <Trophy size={15} className="mt-0.5 text-slate-400" />}
+                      : locked
+                        ? <Lock size={15} className="mt-0.5 text-slate-400" />
+                        : pending
+                          ? <Trophy size={15} className="mt-0.5 text-amber-500" />
+                          : <Trophy size={15} className="mt-0.5 text-slate-400" />}
                     <span>
                       <span className="block text-sm font-medium">{assessment.title || 'Assessment'}</span>
                       <span className="text-[11px] text-slate-400">
-                        {passed ? 'Passed' : pending ? 'Required next' : 'Checkpoint'}
+                        {passed
+                          ? 'Passed'
+                          : locked
+                            ? 'Locked · finish previous steps'
+                            : pending
+                              ? 'Required next'
+                              : 'Checkpoint'}
                       </span>
                     </span>
                   </button>
@@ -580,6 +804,9 @@ export default function LmsCoursePlayer() {
                 title={lesson.title}
                 courseId={id}
                 lessonId={lesson.id || lesson._id}
+                serverProgress={getServerVideoProgress(lesson.id || lesson._id)}
+                onWatched={handleLessonVideoWatched}
+                onProgressSync={handleVideoProgressSync}
               />
               <h2 className="mt-4 text-lg font-bold text-slate-900">
                 Lesson {lessonIndex + 1}: {lesson.title}
@@ -654,6 +881,7 @@ export default function LmsCoursePlayer() {
                         && !passedAssessmentIds.has(String(row.id || row._id)),
                     );
                     const nextLocked = Boolean(nextLesson?.locked) && Boolean(enrollment?.needsPayment);
+                    const needsWatch = !isLessonVideoDone(lesson);
                     const atStart = lessonIndex <= 0 && contentTab !== 'quiz';
                     const atEnd = nextIndex >= lessons.length && !assessmentAfterThis;
 
@@ -670,22 +898,24 @@ export default function LmsCoursePlayer() {
                         <button
                           type="button"
                           onClick={goNextLesson}
-                          disabled={navigating || (atEnd && !nextLocked)}
+                          disabled={navigating || (atEnd && !nextLocked && !needsWatch)}
                           className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:opacity-60 ${
-                            nextLocked
+                            nextLocked || needsWatch
                               ? 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                               : 'bg-primary text-white hover:bg-primary-hover'
                           }`}
                         >
                           {navigating ? <Loader2 size={14} className="animate-spin" /> : null}
-                          {nextLocked ? <Lock size={14} /> : <ArrowRight size={14} />}
-                          {nextLocked
-                            ? `Unlock next · ${course.priceLabel || 'Pay'}`
-                            : assessmentAfterThis
-                              ? 'Next: Assessment'
-                              : atEnd
-                                ? 'Finish lesson'
-                                : 'Next lesson'}
+                          {nextLocked || needsWatch ? <Lock size={14} /> : <ArrowRight size={14} />}
+                          {needsWatch
+                            ? 'Watch full video to continue'
+                            : nextLocked
+                              ? `Unlock next · ${course.priceLabel || 'Pay'}`
+                              : assessmentAfterThis
+                                ? 'Next: Assessment'
+                                : atEnd
+                                  ? 'Finish lesson'
+                                  : 'Next lesson'}
                         </button>
                       </div>
                     );

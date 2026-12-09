@@ -35,6 +35,11 @@ export function buildLmsCertificatePrintHtml(payload = {}) {
   const description = template.description || '';
   const footerText = template.footerText || '';
   const watermarkOpacity = Math.min(1, Math.max(0, Number(template.watermarkOpacity) || 0.12));
+  const logoSizePct = Math.min(200, Math.max(50, Number(template.logoSize) || 100));
+  const watermarkSizePct = Math.min(200, Math.max(50, Number(template.watermarkSize) || 100));
+  const logoHeightPx = Math.round(64 * (logoSizePct / 100));
+  const logoMaxWidthPx = Math.round(220 * (logoSizePct / 100));
+  const watermarkDimPct = Math.round(48 * (watermarkSizePct / 100));
   const signatureSrc = payload.signatureOverride
     || template.signatureDataUrl
     || template.signatureImageUrl
@@ -55,12 +60,12 @@ export function buildLmsCertificatePrintHtml(payload = {}) {
   const titleFont = nameFont;
 
   const logoBlock = template.logoUrl
-    ? `<img src="${esc(template.logoUrl)}" alt="" style="height:64px;max-width:220px;object-fit:contain;display:block;margin:0 auto 8px;" />
+    ? `<img src="${esc(template.logoUrl)}" alt="" style="height:${logoHeightPx}px;max-width:${logoMaxWidthPx}px;object-fit:contain;display:block;margin:0 auto 8px;" />
        <div style="font-size:11px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:${esc(primary)};">${esc(agencyName)}</div>`
     : `<div style="font-size:12px;font-weight:700;letter-spacing:0.22em;text-transform:uppercase;color:${esc(accent)};">${esc(agencyName)}</div>`;
 
   const watermark = template.watermarkUrl
-    ? `<img src="${esc(template.watermarkUrl)}" alt="" style="position:absolute;top:50%;left:50%;width:48%;height:48%;object-fit:contain;transform:translate(-50%,-50%);opacity:${watermarkOpacity};pointer-events:none;" />`
+    ? `<img src="${esc(template.watermarkUrl)}" alt="" style="position:absolute;top:50%;left:50%;width:${watermarkDimPct}%;height:${watermarkDimPct}%;object-fit:contain;transform:translate(-50%,-50%);opacity:${watermarkOpacity};pointer-events:none;" />`
     : '';
 
   const metaBits = [];

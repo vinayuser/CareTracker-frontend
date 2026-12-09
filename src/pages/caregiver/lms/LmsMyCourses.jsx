@@ -21,6 +21,7 @@ import axiosInstance from '../../../api/axiosInstance';
 import API_ROUTES from '../../../api/apiRoutes';
 import { ROUTES } from '../../../routes/routes';
 import LmsCertificateCanvas from '../../../components/lms/LmsCertificateCanvas';
+import { htmlToPlainText } from '../../../components/lms/LmsRichTextEditor';
 
 const COVERS = [
   'https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?auto=format&fit=crop&w=800&q=70',
@@ -28,6 +29,18 @@ const COVERS = [
   'https://images.unsplash.com/photo-1584820927498-cfe5211fd8bf?auto=format&fit=crop&w=800&q=70',
   'https://images.unsplash.com/photo-1631815588090-d4bfec5b1ccb?auto=format&fit=crop&w=800&q=70',
 ];
+
+function courseCoverOf(course, index = 0) {
+  const direct = String(course?.coverImageUrl || '').trim();
+  if (direct && !/unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(direct)) {
+    return direct;
+  }
+  const lessonCover = (course?.lessons || []).find((lesson) => {
+    const url = String(lesson?.coverImageUrl || '').trim();
+    return url && !/unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(url);
+  })?.coverImageUrl;
+  return lessonCover || direct || COVERS[index % COVERS.length];
+}
 
 const TABS = [
   { key: 'browse', label: 'Browse' },
@@ -92,12 +105,24 @@ function CourseCard({
 }) {
   const courseId = course?.id || enrollment?.courseId;
   const freePreview = Number(course?.pricing?.freePreviewLessons || 0);
-  const cover = course?.coverImageUrl || COVERS[index % COVERS.length];
+  const cover = courseCoverOf(course, index);
   const needsPayment = Boolean(enrollment?.needsPayment);
   const progress = Number(enrollment?.progressPercent) || 0;
   const certStatus = enrollment?.certificateStatus || 'InProgress';
   const cert = enrollment?.certificate;
   const passScore = Number(course?.passScore) || 80;
+  const assessmentHistory = (
+    Array.isArray(enrollment?.assessmentHistory)
+      ? enrollment.assessmentHistory
+      : Array.isArray(enrollment?.assessmentAttempts)
+        ? enrollment.assessmentAttempts
+        : []
+  ).filter((row) => row.submittedAt);
+  const assessmentCheckpoints = Array.isArray(course?.assessments) ? course.assessments : [];
+  const passedCheckpoints = assessmentCheckpoints.filter((row) => {
+    const key = String(row.id || row._id || '');
+    return assessmentHistory.some((attempt) => String(attempt.assessmentId) === key && attempt.passed);
+  }).length;
 
   const certLabels = {
     Issued: 'Certificate issued',
@@ -216,13 +241,25 @@ function CourseCard({
         ) : mode === 'completed' ? (
           <>
             <p className="line-clamp-2 text-sm text-gray-600">
-              {course?.description || 'Course completed successfully.'}
+              {htmlToPlainText(course?.description || '') || 'Course completed successfully.'}
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-500">
               <span className="inline-flex items-center gap-1">
                 <Clock3 size={12} /> Completed {formatDate(enrollment?.completedAt)}
               </span>
-              {enrollment?.assessmentSubmitted ? (
+              {assessmentCheckpoints.length > 0 || assessmentHistory.length > 0 ? (
+                <span className={`font-semibold ${
+                  assessmentCheckpoints.length
+                    ? (passedCheckpoints === assessmentCheckpoints.length ? 'text-emerald-700' : 'text-amber-700')
+                    : (enrollment.quizPassed ? 'text-emerald-700' : 'text-amber-700')
+                }`}
+                >
+                  {assessmentCheckpoints.length
+                    ? `${passedCheckpoints}/${assessmentCheckpoints.length} assessments passed`
+                    : `Assessment ${enrollment.quizScore ?? 0}%${enrollment.quizPassed ? ' · Passed' : ` · Below ${passScore}%`}`}
+                  {assessmentHistory.length ? ` · ${assessmentHistory.length} attempt${assessmentHistory.length === 1 ? '' : 's'}` : ''}
+                </span>
+              ) : enrollment?.assessmentSubmitted ? (
                 <span className={`font-semibold ${enrollment.quizPassed ? 'text-emerald-700' : 'text-amber-700'}`}>
                   Assessment {enrollment.quizScore ?? 0}%
                   {enrollment.quizPassed ? ' · Passed' : ` · Below ${passScore}%`}
@@ -253,7 +290,7 @@ function CourseCard({
         ) : (
           <>
             <p className="line-clamp-2 text-sm text-gray-600">
-              {course?.description || 'Agency training course.'}
+              {htmlToPlainText(course?.description || '') || 'Agency training course.'}
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-500">
               <Stars value={course?.rating?.average} count={course?.rating?.count} />
@@ -428,8 +465,24 @@ export default function LmsMyCourses() {
     );
   }
 
-  const assessmentQuestions = openAssessment?.course?.assessment?.questions || [];
-  const assessmentAnswers = openAssessment?.assessmentAnswers || [];
+  const openAssessmentHistory = (
+    Array.isArray(openAssessment?.assessmentHistory)
+      ? openAssessment.assessmentHistory
+      : Array.isArray(openAssessment?.assessmentAttempts)
+        ? openAssessment.assessmentAttempts
+        : []
+  ).filter((row) => row.submittedAt);
+  const openAssessmentList = Array.isArray(openAssessment?.course?.assessments)
+    && openAssessment.course.assessments.length
+    ? openAssessment.course.assessments
+    : ((openAssessment?.course?.assessment?.questions || []).length
+      ? [{
+        id: 'legacy-final',
+        title: 'Final assessment',
+        questions: openAssessment.course.assessment.questions,
+        passScore: openAssessment.course.passScore,
+      }]
+      : []);
   const passScore = Number(openAssessment?.course?.passScore) || 80;
 
   return (
@@ -671,64 +724,135 @@ export default function LmsMyCourses() {
               </button>
             </div>
 
-            <div className={`mb-4 rounded-xl border px-4 py-3 text-sm ${
-              openAssessment.quizPassed
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-amber-200 bg-amber-50 text-amber-900'
-            }`}
-            >
-              <p className="font-semibold">
-                Score: {openAssessment.quizScore ?? 0}%
-                {' · '}
-                {openAssessment.quizPassed ? 'Passed' : `Below pass mark (${passScore}%)`}
-              </p>
-              <p className="mt-1 text-xs opacity-80">
-                Submitted {formatDate(openAssessment.assessmentSubmittedAt)}
-              </p>
-            </div>
+            {openAssessmentHistory.length ? (
+              <div className="mb-4 space-y-2">
+                <p className="text-xs font-bold tracking-wide text-slate-400 uppercase">Attempt history</p>
+                {openAssessmentHistory
+                  .slice()
+                  .sort((a, b) => new Date(a.submittedAt) - new Date(b.submittedAt))
+                  .map((attempt, index) => (
+                    <div
+                      key={`${attempt.assessmentId}-${attempt.attemptNumber || index}-${attempt.submittedAt}`}
+                      className="flex items-start justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2"
+                    >
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          {attempt.assessmentTitle || 'Assessment'}
+                          {attempt.attemptNumber ? ` · attempt ${attempt.attemptNumber}` : ''}
+                        </p>
+                        <p className="text-[11px] text-slate-500">{formatDate(attempt.submittedAt)}</p>
+                      </div>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        attempt.passed ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                      }`}
+                      >
+                        {attempt.score ?? 0}%
+                        {attempt.passScore != null ? ` / ${attempt.passScore}%` : ''}
+                        {' · '}
+                        {attempt.passed ? 'Passed' : 'Not passed'}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            ) : (
+              <div className={`mb-4 rounded-xl border px-4 py-3 text-sm ${
+                openAssessment.quizPassed
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-amber-200 bg-amber-50 text-amber-900'
+              }`}
+              >
+                <p className="font-semibold">
+                  Score: {openAssessment.quizScore ?? 0}%
+                  {' · '}
+                  {openAssessment.quizPassed ? 'Passed' : `Below pass mark (${passScore}%)`}
+                </p>
+                <p className="mt-1 text-xs opacity-80">
+                  Submitted {formatDate(openAssessment.assessmentSubmittedAt)}
+                </p>
+              </div>
+            )}
 
-            {assessmentQuestions.length === 0 ? (
+            {openAssessmentList.length === 0 ? (
               <p className="text-sm text-slate-500">No assessment questions for this course.</p>
             ) : (
-              <div className="space-y-3">
-                {assessmentQuestions.map((q, qi) => {
-                  const selected = Number(assessmentAnswers[qi]);
-                  const correct = Number(q.correctIndex);
-                  const isCorrect = selected === correct;
+              <div className="space-y-5">
+                {openAssessmentList.map((assessment) => {
+                  const key = String(assessment.id || assessment._id || 'legacy-final');
+                  const latest = [...openAssessmentHistory]
+                    .reverse()
+                    .find((row) => String(row.assessmentId) === key)
+                    || (key === 'legacy-final'
+                      ? {
+                        answers: openAssessment.assessmentAnswers || [],
+                        score: openAssessment.quizScore,
+                        passed: openAssessment.quizPassed,
+                      }
+                      : null);
+                  const answers = latest?.answers || [];
+                  const questions = assessment.questions || [];
+                  const mark = Number(assessment.passScore) > 0
+                    ? Number(assessment.passScore)
+                    : passScore;
                   return (
-                    <div key={q.id || qi} className="rounded-xl border border-slate-200 p-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-sm font-semibold text-slate-900">{qi + 1}. {q.prompt}</p>
-                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          isCorrect ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                    <div key={key} className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                        <p className="text-sm font-bold text-slate-900">
+                          {assessment.title || 'Assessment'}
+                        </p>
+                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                          latest?.passed ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
                         }`}
                         >
-                          {isCorrect ? 'Correct' : 'Incorrect'}
+                          {latest
+                            ? `${latest.score ?? 0}% · ${latest.passed ? 'Passed' : `Need ${mark}%`}`
+                            : 'Not submitted'}
                         </span>
                       </div>
-                      <div className="mt-2 space-y-1">
-                        {(q.options || []).map((opt, oi) => {
-                          const chosen = selected === oi;
-                          const answer = correct === oi;
-                          return (
-                            <p
-                              key={oi}
-                              className={`rounded-lg px-2.5 py-1.5 text-xs ${
-                                answer
-                                  ? 'bg-emerald-50 font-semibold text-emerald-800'
-                                  : chosen
-                                    ? 'bg-rose-50 font-semibold text-rose-800'
-                                    : 'bg-slate-50 text-slate-600'
-                              }`}
-                            >
-                              {opt}
-                              {answer ? ' · Correct answer' : ''}
-                              {chosen && !answer ? ' · Your answer' : ''}
-                              {chosen && answer ? ' · Your answer' : ''}
-                            </p>
-                          );
-                        })}
-                      </div>
+                      {questions.length === 0 ? (
+                        <p className="text-sm text-slate-500">No questions in this assessment.</p>
+                      ) : questions.map((q, qi) => {
+                        const selected = Number(answers[qi]);
+                        const correct = Number(q.correctIndex);
+                        const isCorrect = selected === correct;
+                        return (
+                          <div key={q.id || `${key}-${qi}`} className="rounded-xl border border-slate-200 p-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-sm font-semibold text-slate-900">{qi + 1}. {q.prompt}</p>
+                              {latest ? (
+                                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  isCorrect ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                                }`}
+                                >
+                                  {isCorrect ? 'Correct' : 'Incorrect'}
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="mt-2 space-y-1">
+                              {(q.options || []).map((opt, oi) => {
+                                const chosen = selected === oi;
+                                const answer = correct === oi;
+                                return (
+                                  <p
+                                    key={oi}
+                                    className={`rounded-lg px-2.5 py-1.5 text-xs ${
+                                      answer
+                                        ? 'bg-emerald-50 font-semibold text-emerald-800'
+                                        : chosen
+                                          ? 'bg-rose-50 font-semibold text-rose-800'
+                                          : 'bg-slate-50 text-slate-600'
+                                    }`}
+                                  >
+                                    {opt}
+                                    {answer ? ' · Correct answer' : ''}
+                                    {chosen && !answer ? ' · Your answer' : ''}
+                                    {chosen && answer ? ' · Your answer' : ''}
+                                  </p>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   );
                 })}

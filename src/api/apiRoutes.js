@@ -363,6 +363,7 @@ const API_ROUTES = {
       COURSE: (id) => `/caregiver/lms/courses/${id}`,
       OVERVIEW: (id) => `/caregiver/lms/courses/${id}/overview`,
       ENROLL: (id) => `/caregiver/lms/courses/${id}/enroll`,
+      VIDEO_PROGRESS: (id, lessonId) => `/caregiver/lms/courses/${id}/lessons/${lessonId}/video-progress`,
       COMPLETE_LESSON: (id, lessonId) => `/caregiver/lms/courses/${id}/lessons/${lessonId}/complete`,
       ASSESSMENT: (id) => `/caregiver/lms/courses/${id}/assessment`,
       APPLY_CERTIFICATE: (id) => `/caregiver/lms/courses/${id}/certificate/apply`,

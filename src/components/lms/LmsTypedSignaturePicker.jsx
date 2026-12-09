@@ -116,10 +116,17 @@ export default function LmsTypedSignaturePicker({
     [selectedStyle],
   );
 
+  const hydratedRef = useRef(false);
+
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
       const trimmed = draft.trim();
+      // Skip the first empty mount so we don't wipe a saved signature before hydration.
+      if (!hydratedRef.current) {
+        hydratedRef.current = true;
+        if (!trimmed) return;
+      }
       if (!trimmed) {
         onChange?.({
           signatureText: '',

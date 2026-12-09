@@ -9,6 +9,7 @@ import {
   Star,
   Loader2,
   ListOrdered,
+  Trophy,
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import axiosInstance from '../../../api/axiosInstance';
@@ -42,11 +43,18 @@ export default function LmsCourseView() {
 
   const course = payload?.course;
   const enrollment = payload?.enrollment;
-  const curriculum = course?.curriculum || [];
+  const curriculum = Array.isArray(course?.curriculum) ? course.curriculum : [];
+  const assessmentCount = Array.isArray(course?.assessments)
+    ? course.assessments.length
+    : curriculum.filter((row) => row.type === 'assessment').length;
+  const lessonCount = curriculum.filter((row) => (row.type || 'lesson') === 'lesson').length
+    || Number(course?.lessonCount)
+    || 0;
   const freeCount = Number(course?.pricing?.freePreviewLessons || 0);
   const isPaid = Boolean(course?.pricing?.isPaid);
   const needsPayment = Boolean(enrollment?.needsPayment);
   const enrolled = Boolean(payload?.enrolled);
+  const descriptionText = htmlToPlainText(course?.description || '');
 
   const startOrContinue = async ({ buy = false } = {}) => {
     setEnrolling(true);
@@ -105,7 +113,17 @@ export default function LmsCourseView() {
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <div className="relative h-48 sm:h-56">
           <img
-            src={course.coverImageUrl || COVER}
+            src={
+              (course.coverImageUrl
+                && !/unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(course.coverImageUrl)
+                && course.coverImageUrl)
+              || (course.lessons || []).find((lesson) => (
+                lesson?.coverImageUrl
+                && !/unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(lesson.coverImageUrl)
+              ))?.coverImageUrl
+              || course.coverImageUrl
+              || COVER
+            }
             alt=""
             className="h-full w-full object-cover"
           />
@@ -120,8 +138,13 @@ export default function LmsCourseView() {
                 <Clock3 size={12} /> {course.durationLabel}
               </span>
               <span className="inline-flex items-center gap-1">
-                <ListOrdered size={12} /> {curriculum.length} lessons
+                <ListOrdered size={12} /> {lessonCount} lessons
               </span>
+              {assessmentCount > 0 ? (
+                <span className="inline-flex items-center gap-1">
+                  <Trophy size={12} /> {assessmentCount} assessment{assessmentCount === 1 ? '' : 's'}
+                </span>
+              ) : null}
               <span className="inline-flex items-center gap-1">
                 <Star size={12} className={course.rating?.count ? 'fill-amber-300 text-amber-300' : ''} />
                 {course.rating?.count
@@ -143,7 +166,7 @@ export default function LmsCourseView() {
             <div>
               <h2 className="text-sm font-bold text-gray-900">About this course</h2>
               <p className="mt-2 text-sm leading-relaxed text-gray-600">
-                {course.description || 'No description provided.'}
+                {descriptionText || 'No description provided.'}
               </p>
             </div>
 
@@ -151,9 +174,9 @@ export default function LmsCourseView() {
               <div>
                 <h2 className="text-sm font-bold text-gray-900">What you’ll learn</h2>
                 <ul className="mt-2 space-y-1.5">
-                  {course.learningObjectives.map((obj) => (
-                    <li key={obj} className="flex items-start gap-2 text-sm text-gray-700">
-                      <CheckCircle2 size={14} className="mt-0.5 text-emerald-600" /> {obj}
+                  {course.learningObjectives.map((obj, index) => (
+                    <li key={`${index}-${String(obj).slice(0, 24)}`} className="flex items-start gap-2 text-sm text-gray-700">
+                      <CheckCircle2 size={14} className="mt-0.5 text-emerald-600" /> {String(obj)}
                     </li>
                   ))}
                 </ul>
@@ -170,33 +193,63 @@ export default function LmsCourseView() {
                 ) : null}
               </div>
               <div className="mt-2 divide-y divide-gray-100 overflow-hidden rounded-xl border border-gray-200">
-                {curriculum.map((lesson, index) => (
-                  <div key={lesson.id} className="flex items-start gap-3 px-3.5 py-3">
-                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[11px] font-bold text-gray-600">
-                      {index + 1}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-gray-900">{lesson.title}</p>
-                      {lesson.description ? (
-                        <p className="mt-0.5 line-clamp-1 text-xs text-gray-500">
-                          {htmlToPlainText(lesson.description)}
-                        </p>
-                      ) : null}
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      <span className="text-[11px] text-gray-400">{lesson.durationMinutes || 10} min</span>
-                      {lesson.isFreePreview ? (
-                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
-                          Free preview
+                {curriculum.length === 0 ? (
+                  <p className="px-3.5 py-6 text-center text-sm text-gray-500">No lessons published yet.</p>
+                ) : curriculum.map((item, index) => {
+                  if (item.type === 'assessment') {
+                    return (
+                      <div key={`a-${item.id || index}`} className="flex items-start gap-3 bg-amber-50/40 px-3.5 py-3">
+                        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-800">
+                          <Trophy size={12} />
                         </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-gray-400">
-                          <Lock size={10} /> Locked
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-gray-900">
+                            {item.title || 'Assessment'}
+                          </p>
+                          <p className="mt-0.5 text-xs text-gray-500">
+                            Checkpoint · {item.questionCount || 0} question{(item.questionCount || 0) === 1 ? '' : 's'}
+                            {item.passScore ? ` · pass ${item.passScore}%` : ''}
+                          </p>
+                        </div>
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-700">
+                          Required
                         </span>
-                      )}
+                      </div>
+                    );
+                  }
+
+                  const lessonNumber = curriculum
+                    .slice(0, index + 1)
+                    .filter((row) => (row.type || 'lesson') === 'lesson').length;
+
+                  return (
+                    <div key={item.id || index} className="flex items-start gap-3 px-3.5 py-3">
+                      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[11px] font-bold text-gray-600">
+                        {lessonNumber}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-gray-900">{item.title}</p>
+                        {item.description ? (
+                          <p className="mt-0.5 line-clamp-1 text-xs text-gray-500">
+                            {htmlToPlainText(item.description)}
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span className="text-[11px] text-gray-400">{item.durationMinutes || 10} min</span>
+                        {item.isFreePreview ? (
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                            Free preview
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-gray-400">
+                            <Lock size={10} /> Locked
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -207,6 +260,11 @@ export default function LmsCourseView() {
               {isPaid && freeCount > 0 ? (
                 <p className="mt-1 text-xs text-gray-600">
                   Includes {freeCount} free preview lesson{freeCount === 1 ? '' : 's'} before purchase.
+                </p>
+              ) : null}
+              {assessmentCount > 0 ? (
+                <p className="mt-2 text-xs text-gray-600">
+                  Includes {assessmentCount} pathway assessment{assessmentCount === 1 ? '' : 's'} you must pass to continue.
                 </p>
               ) : null}
               <button

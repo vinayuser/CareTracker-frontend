@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -6,7 +6,6 @@ import {
   Download,
   Loader2,
   Search,
-  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -18,6 +17,19 @@ import LmsCertificateCanvas from '../../../components/lms/LmsCertificateCanvas';
 
 const HERO =
   'https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?auto=format&fit=crop&w=400&q=70';
+
+/** Empty / blank pad images should not count as a real signature. */
+function hasUsableSignature(url = '') {
+  const value = String(url || '').trim();
+  if (!value) return false;
+  // Cleared signature pads are nearly-empty white PNGs (~1–3KB base64).
+  if (value.startsWith('data:image') && value.length < 4000) return false;
+  return true;
+}
+
+function getCourseSignature(template = {}) {
+  return template.signatureDataUrl || template.signatureImageUrl || '';
+}
 
 function ProgressBar({ value }) {
   const pct = Math.max(0, Math.min(100, Number(value) || 0));
@@ -51,8 +63,6 @@ function RingStat({ label, value, sub, tone = 'primary' }) {
 
 export default function LmsCourseEnrollments() {
   const { id } = useParams();
-  const canvasRef = useRef(null);
-  const drawing = useRef(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [caregivers, setCaregivers] = useState([]);
@@ -60,9 +70,6 @@ export default function LmsCourseEnrollments() {
   const [enrolling, setEnrolling] = useState(false);
   const [search, setSearch] = useState('');
   const [activeEnrollment, setActiveEnrollment] = useState(null);
-  const [signatureName, setSignatureName] = useState('');
-  const [signatureMode, setSignatureMode] = useState('draw');
-  const [signatureDataUrl, setSignatureDataUrl] = useState('');
   const [signing, setSigning] = useState(false);
   const [tab, setTab] = useState('enrolled');
   const [waivePayment, setWaivePayment] = useState(false);
@@ -96,18 +103,6 @@ export default function LmsCourseEnrollments() {
     })();
   }, [id]);
 
-  useEffect(() => {
-    if (!activeEnrollment || signatureMode !== 'draw') return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2;
-    ctx.lineCap = 'round';
-  }, [activeEnrollment, signatureMode]);
-
   const items = useMemo(() => {
     const rows = data?.items || [];
     if (tab === 'completed') return rows.filter((r) => r.status === 'Completed');
@@ -127,45 +122,6 @@ export default function LmsCourseEnrollments() {
     if (!search.trim()) return true;
     return String(row.candidateName || '').toLowerCase().includes(search.trim().toLowerCase());
   });
-
-  const pointerPos = (e) => {
-    const canvas = canvasRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    return {
-      x: (clientX - rect.left) * (canvas.width / rect.width),
-      y: (clientY - rect.top) * (canvas.height / rect.height),
-    };
-  };
-
-  const startDraw = (e) => {
-    drawing.current = true;
-    const ctx = canvasRef.current.getContext('2d');
-    const { x, y } = pointerPos(e);
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-  };
-  const moveDraw = (e) => {
-    if (!drawing.current) return;
-    e.preventDefault();
-    const ctx = canvasRef.current.getContext('2d');
-    const { x, y } = pointerPos(e);
-    ctx.lineTo(x, y);
-    ctx.stroke();
-  };
-  const endDraw = () => {
-    drawing.current = false;
-    if (canvasRef.current) setSignatureDataUrl(canvasRef.current.toDataURL('image/png'));
-  };
-  const clearPad = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    setSignatureDataUrl('');
-  };
 
   const handleEnroll = async () => {
     if (!selectedIds.length) {
@@ -195,23 +151,63 @@ export default function LmsCourseEnrollments() {
 
   const handleSign = async () => {
     if (!activeEnrollment) return;
+    const template = data?.course?.certificateTemplate || {};
+    const templateSig = getCourseSignature(template);
+    if (!templateSig) {
+      toast.error('Save a signature on the course certificate designer first');
+      return;
+    }
+    const isReissue = ['Issued', 'Signed'].includes(activeEnrollment.certificateStatus);
     setSigning(true);
     try {
-      const template = data?.course?.certificateTemplate || {};
-      const templateSig = template.signatureDataUrl || template.signatureImageUrl || '';
       await axiosInstance.post(API_ROUTES.AGENCY.LMS.SIGN_CERTIFICATE(id), {
         enrollmentId: activeEnrollment.id,
-        signedByName: signatureName
-          || template.signerName
-          || 'Agency Administrator',
-        signatureDataUrl: signatureDataUrl || templateSig || '',
+        signedByName: template.signerName || 'Agency Administrator',
+        signatureDataUrl: templateSig,
+        reissue: isReissue,
       });
       toast.success('Certificate issued');
       setActiveEnrollment(null);
-      setSignatureDataUrl('');
       await load();
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to sign certificate');
+      toast.error(error.response?.data?.message || 'Failed to issue certificate');
+    } finally {
+      setSigning(false);
+    }
+  };
+
+  const issueMissingSignatures = async () => {
+    const template = data?.course?.certificateTemplate || {};
+    const templateSig = getCourseSignature(template);
+    if (!templateSig) {
+      toast.error('Save a signature on the course certificate designer first');
+      return;
+    }
+    const rows = (data?.items || []).filter((row) => (
+      ['Issued', 'Signed', 'Pending'].includes(row.certificateStatus)
+      && !hasUsableSignature(row.certificate?.signatureDataUrl)
+    ));
+    if (!rows.length) {
+      toast.info('No certificates need issuing');
+      return;
+    }
+    setSigning(true);
+    try {
+      let ok = 0;
+      for (const row of rows) {
+        await axiosInstance.post(API_ROUTES.AGENCY.LMS.SIGN_CERTIFICATE(id), {
+          enrollmentId: row.id,
+          signedByName: template.signerName || 'Agency Administrator',
+          signatureDataUrl: templateSig,
+          reissue: ['Issued', 'Signed'].includes(row.certificateStatus),
+        });
+        ok += 1;
+      }
+      toast.success(`Issued ${ok} certificate${ok === 1 ? '' : 's'}`);
+      await load();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to issue certificates');
+      await load();
     } finally {
       setSigning(false);
     }
@@ -227,6 +223,21 @@ export default function LmsCourseEnrollments() {
 
   const course = data?.course;
   const stats = data?.stats || {};
+  const courseSignature = getCourseSignature(course?.certificateTemplate || {});
+  const courseSignerName = course?.certificateTemplate?.signerName || '';
+  const hasCourseSignature = Boolean(courseSignature);
+  const missingSignatureCount = (data?.items || []).filter((row) => (
+    ['Issued', 'Signed', 'Pending'].includes(row.certificateStatus)
+    && !hasUsableSignature(row.certificate?.signatureDataUrl)
+  )).length;
+  const activeNeedsIssue = Boolean(
+    activeEnrollment
+    && ['Pending', 'Issued', 'Signed'].includes(activeEnrollment.certificateStatus)
+    && (
+      activeEnrollment.certificateStatus === 'Pending'
+      || !hasUsableSignature(activeEnrollment.certificate?.signatureDataUrl)
+    ),
+  );
 
   return (
     <div className="-m-1 space-y-5 sm:-m-2">
@@ -265,6 +276,17 @@ export default function LmsCourseEnrollments() {
             >
               View Course Details
             </Link>
+            {missingSignatureCount > 0 && hasCourseSignature ? (
+              <button
+                type="button"
+                disabled={signing}
+                onClick={issueMissingSignatures}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+              >
+                {signing ? <Loader2 size={14} className="animate-spin" /> : <Award size={14} />}
+                Issue {missingSignatureCount} certificate{missingSignatureCount === 1 ? '' : 's'}
+              </button>
+            ) : null}
             <button
               type="button"
               className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2.5 text-sm font-bold text-white hover:bg-primary-hover"
@@ -465,12 +487,7 @@ export default function LmsCourseEnrollments() {
                         || row.certificateStatus === 'Signed' ? (
                         <button
                           type="button"
-                          onClick={() => {
-                            setActiveEnrollment(row);
-                            setSignatureName(row.certificate?.signedByName || '');
-                            setSignatureDataUrl(row.certificate?.signatureDataUrl || '');
-                            setSignatureMode('draw');
-                          }}
+                          onClick={() => setActiveEnrollment(row)}
                           className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"
                         >
                           <Award size={13} />
@@ -637,11 +654,7 @@ export default function LmsCourseEnrollments() {
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setActiveEnrollment(null);
-                  setSignatureDataUrl('');
-                  setSignatureName('');
-                }}
+                onClick={() => setActiveEnrollment(null)}
                 className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
               >
                 <X size={16} />
@@ -649,7 +662,8 @@ export default function LmsCourseEnrollments() {
             </div>
 
             <LmsCertificateCanvas
-              printable={['Issued', 'Signed'].includes(activeEnrollment.certificateStatus)}
+              printable={['Issued', 'Signed'].includes(activeEnrollment.certificateStatus)
+                && hasUsableSignature(activeEnrollment.certificate?.signatureDataUrl)}
               template={course?.certificateTemplate || {}}
               courseTitle={activeEnrollment.certificate?.courseTitle || course?.title}
               recipientName={activeEnrollment.certificate?.recipientName || activeEnrollment.candidateName}
@@ -658,95 +672,40 @@ export default function LmsCourseEnrollments() {
               certificateCode={activeEnrollment.certificate?.certificateCode || 'CTQ-XXXX'}
               issuedAt={activeEnrollment.certificate?.issuedAt}
               durationLabel={course?.durationLabel}
-              signatureOverride={signatureDataUrl || activeEnrollment.certificate?.signatureDataUrl || ''}
-              signedByName={signatureName || activeEnrollment.certificate?.signedByName || ''}
+              signatureOverride={
+                courseSignature
+                || (hasUsableSignature(activeEnrollment.certificate?.signatureDataUrl)
+                  ? activeEnrollment.certificate.signatureDataUrl
+                  : '')
+              }
+              signedByName={
+                courseSignerName
+                || activeEnrollment.certificate?.signedByName
+                || ''
+              }
             />
 
-            {activeEnrollment.certificateStatus === 'Pending' ? (
+            {activeNeedsIssue ? (
               <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
-                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  Application pending. Assessment score:{' '}
-                  <strong>
-                    {activeEnrollment.assessmentSubmitted
-                      ? `${activeEnrollment.quizScore ?? 0}% (${activeEnrollment.quizPassed ? 'pass mark met' : 'below pass mark'})`
-                      : 'not submitted'}
-                  </strong>
-                  . Review and issue if approved.
-                </div>
-                <p className="text-xs font-bold text-slate-700">Add Digital Signature</p>
-                <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
-                  {[
-                    ['draw', 'Draw Signature'],
-                    ['upload', 'Upload Signature'],
-                  ].map(([key, title]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setSignatureMode(key)}
-                      className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-semibold ${
-                        signatureMode === key ? 'bg-white text-primary shadow-sm' : 'text-slate-500'
-                      }`}
-                    >
-                      {title}
-                    </button>
-                  ))}
-                </div>
-
-                {signatureMode === 'draw' ? (
-                  <div>
-                    <canvas
-                      ref={canvasRef}
-                      width={560}
-                      height={160}
-                      className="h-28 w-full touch-none rounded-xl border border-dashed border-slate-300 bg-white"
-                      onMouseDown={startDraw}
-                      onMouseMove={moveDraw}
-                      onMouseUp={endDraw}
-                      onMouseLeave={endDraw}
-                      onTouchStart={startDraw}
-                      onTouchMove={moveDraw}
-                      onTouchEnd={endDraw}
-                    />
-                    <button type="button" onClick={clearPad} className="mt-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800">
-                      Clear pad
-                    </button>
+                {activeEnrollment.certificateStatus === 'Pending' ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    Application pending. Assessment score:{' '}
+                    <strong>
+                      {activeEnrollment.assessmentSubmitted
+                        ? `${activeEnrollment.quizScore ?? 0}% (${activeEnrollment.quizPassed ? 'pass mark met' : 'below pass mark'})`
+                        : 'not submitted'}
+                    </strong>
+                    . Review and issue if approved.
                   </div>
-                ) : (
-                  <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center hover:bg-slate-100">
-                    <Upload size={18} className="text-slate-400" />
-                    <span className="mt-2 text-xs font-semibold text-slate-600">Upload PNG or JPG (max 2MB)</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        if (file.size > 2 * 1024 * 1024) {
-                          toast.error('Max file size is 2MB');
-                          return;
-                        }
-                        const reader = new FileReader();
-                        reader.onload = () => setSignatureDataUrl(String(reader.result || ''));
-                        reader.readAsDataURL(file);
-                      }}
-                    />
-                  </label>
-                )}
-
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Signer name</label>
-                  <input
-                    value={signatureName}
-                    onChange={(e) => setSignatureName(e.target.value)}
-                    placeholder="Agency administrator"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-primary"
-                  />
-                </div>
-
+                ) : null}
+                {!hasCourseSignature ? (
+                  <p className="text-center text-xs text-amber-800">
+                    Save a signature in the course certificate designer, then issue here.
+                  </p>
+                ) : null}
                 <button
                   type="button"
-                  disabled={signing}
+                  disabled={signing || !hasCourseSignature}
                   onClick={handleSign}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 py-2.5 text-sm font-bold text-white hover:bg-primary-hover disabled:opacity-60"
                 >
@@ -754,8 +713,7 @@ export default function LmsCourseEnrollments() {
                   Issue certificate
                 </button>
               </div>
-            ) : activeEnrollment.certificateStatus === 'Issued'
-              || activeEnrollment.certificateStatus === 'Signed' ? (
+            ) : ['Issued', 'Signed'].includes(activeEnrollment.certificateStatus) ? (
               <p className="mt-4 text-center text-xs font-semibold text-emerald-700">
                 Certificate already issued. Use Print certificate above.
               </p>

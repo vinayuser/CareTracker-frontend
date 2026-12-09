@@ -72,6 +72,10 @@ export default function LmsCertificateCanvas({
   const description = template.description || '';
   const footerText = template.footerText || '';
   const watermarkOpacity = Math.min(1, Math.max(0, Number(template.watermarkOpacity) || 0.12));
+  const logoSizePct = Math.min(200, Math.max(50, Number(template.logoSize) || 100));
+  const watermarkSizePct = Math.min(200, Math.max(50, Number(template.watermarkSize) || 100));
+  const logoHeightPx = Math.round((useCompact ? 40 : 56) * (logoSizePct / 100));
+  const watermarkDimPct = Math.round(55 * (watermarkSizePct / 100));
   const signatureSrc = signatureOverride
     || template.signatureDataUrl
     || template.signatureImageUrl
@@ -134,8 +138,12 @@ export default function LmsCertificateCanvas({
             <img
               src={template.watermarkUrl}
               alt=""
-              className="pointer-events-none absolute top-1/2 left-1/2 h-[55%] w-[55%] -translate-x-1/2 -translate-y-1/2 object-contain"
-              style={{ opacity: watermarkOpacity }}
+              className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 object-contain"
+              style={{
+                opacity: watermarkOpacity,
+                width: `${watermarkDimPct}%`,
+                height: `${watermarkDimPct}%`,
+              }}
             />
           ) : null}
 
@@ -144,7 +152,8 @@ export default function LmsCertificateCanvas({
               <img
                 src={template.logoUrl}
                 alt="Agency logo"
-                className={`mx-auto object-contain ${useCompact ? 'mb-2 h-10' : 'mb-3 h-14'}`}
+                className={`mx-auto object-contain ${useCompact ? 'mb-2' : 'mb-3'}`}
+                style={{ height: `${logoHeightPx}px`, maxWidth: '70%' }}
               />
             ) : (
               <p
