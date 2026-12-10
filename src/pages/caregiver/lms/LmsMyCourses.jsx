@@ -30,6 +30,17 @@ const COVERS = [
   'https://images.unsplash.com/photo-1631815588090-d4bfec5b1ccb?auto=format&fit=crop&w=800&q=70',
 ];
 
+function stableCoverIndex(course, fallbackIndex = 0) {
+  const key = String(course?.id || course?._id || '').trim();
+  if (!key) return fallbackIndex % COVERS.length;
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash + key.charCodeAt(i) * (i + 1)) % COVERS.length;
+  }
+  return hash;
+}
+
+/** Same course must always resolve to the same cover across tabs/lists. */
 function courseCoverOf(course, index = 0) {
   const direct = String(course?.coverImageUrl || '').trim();
   if (direct && !/unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(direct)) {
@@ -39,7 +50,9 @@ function courseCoverOf(course, index = 0) {
     const url = String(lesson?.coverImageUrl || '').trim();
     return url && !/unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(url);
   })?.coverImageUrl;
-  return lessonCover || direct || COVERS[index % COVERS.length];
+  if (lessonCover) return lessonCover;
+  if (direct) return direct;
+  return COVERS[stableCoverIndex(course, index)];
 }
 
 const TABS = [
@@ -451,7 +464,9 @@ export default function LmsMyCourses() {
   );
 
   const certificateRows = useMemo(
-    () => myCourses.filter((row) => row.certificateStatus !== 'NotAvailable'),
+    () => myCourses.filter((row) => (
+      ['Eligible', 'Pending', 'Issued', 'Signed'].includes(row.certificateStatus)
+    )),
     [myCourses],
   );
 

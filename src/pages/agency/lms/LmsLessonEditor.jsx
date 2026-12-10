@@ -4,6 +4,7 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
+  ArrowRight,
   Award,
   CheckCircle2,
   ClipboardList,
@@ -11,6 +12,7 @@ import {
   Copy,
   Eye,
   FileText,
+  GripVertical,
   Link2,
   Loader2,
   PlayCircle,
@@ -28,7 +30,9 @@ import API_ROUTES from '../../../api/apiRoutes';
 import { ROUTES } from '../../../routes/routes';
 import { toVideoEmbedUrl } from '../../../utils/videoEmbed';
 import RestrictedVideoPlayer from '../../../components/lms/RestrictedVideoPlayer';
-import LmsRichTextEditor, { htmlPlainLength } from '../../../components/lms/LmsRichTextEditor';
+import LmsRichTextEditor, { htmlPlainLength, htmlWordCount } from '../../../components/lms/LmsRichTextEditor';
+
+const MIN_READING_WORDS = 500;
 import LmsCertificateCanvas, {
   CERTIFICATE_BACKGROUNDS,
   CERTIFICATE_THEMES,
@@ -86,10 +90,19 @@ export default function LmsLessonEditor() {
   const [uploadingDocument, setUploadingDocument] = useState(false);
   const [courseActionBusy, setCourseActionBusy] = useState(false);
   const [sigMode, setSigMode] = useState('type');
+  const [coursePreviewOpen, setCoursePreviewOpen] = useState(false);
+  const [coursePreviewIndex, setCoursePreviewIndex] = useState(0);
+  const [dragLessonIndex, setDragLessonIndex] = useState(null);
+  const [dragOverLessonIndex, setDragOverLessonIndex] = useState(null);
+  const [resourceLinkName, setResourceLinkName] = useState('');
+  const [resourceLinkUrl, setResourceLinkUrl] = useState('');
   const lessonCoverInputRef = useRef(null);
   const courseCoverInputRef = useRef(null);
   const lessonDocInputRef = useRef(null);
   const MAX_DOC_BYTES = 2 * 1024 * 1024;
+
+  const isLinkResource = (resource) => String(resource?.type || '').toLowerCase() === 'link';
+  const isDocumentResource = (resource) => !isLinkResource(resource);
 
   const load = async () => {
     setLoading(true);
@@ -275,26 +288,36 @@ export default function LmsLessonEditor() {
     });
   };
 
+  const lessonHasVideo = (lesson) => Boolean(String(lesson?.videoUrl || '').trim());
+  const lessonHasReading = (lesson) => htmlWordCount(lesson?.contentHtml) >= MIN_READING_WORDS;
+  const lessonHasMaterial = (lesson) => lessonHasVideo(lesson) || lessonHasReading(lesson);
+
   const validateCurrentLessonVideo = () => {
-    if (String(selected?.videoUrl || '').trim()) return true;
+    if (lessonHasMaterial(selected)) return true;
+    const words = htmlWordCount(selected?.contentHtml);
+    if (words > 0 && words < MIN_READING_WORDS) {
+      setContentTab('builder');
+      toast.error(`Reading content needs at least ${MIN_READING_WORDS} words (currently ${words})`);
+      return false;
+    }
     setContentTab('video');
-    toast.error('Add a video URL for this lesson before saving');
+    toast.error(`Add a video URL or at least ${MIN_READING_WORDS} words of reading content before saving`);
     return false;
   };
 
   const validateAllLessonsHaveVideo = (list = lessons) => {
     const missing = (list || [])
       .map((lesson, index) => ({ lesson, index }))
-      .filter(({ lesson }) => !String(lesson?.videoUrl || '').trim());
+      .filter(({ lesson }) => !lessonHasMaterial(lesson));
     if (!missing.length) return true;
     const first = missing[0];
     setSelectedLessonId(lessonKeyOf(first.lesson, first.index));
     setTab('lessons');
-    setContentTab('video');
+    setContentTab(htmlWordCount(first.lesson?.contentHtml) > 0 ? 'builder' : 'video');
     toast.error(
       missing.length === 1
-        ? `Add a video URL for "${first.lesson.title || `Lesson ${first.index + 1}`}" before publishing`
-        : `Every lesson needs a video URL before publishing. Missing: ${missing
+        ? `Add a video or ${MIN_READING_WORDS}+ words of reading content for "${first.lesson.title || `Lesson ${first.index + 1}`}"`
+        : `Every lesson needs a video or ${MIN_READING_WORDS}+ words of reading content. Missing: ${missing
           .slice(0, 3)
           .map(({ lesson, index }) => lesson.title || `Lesson ${index + 1}`)
           .join(', ')}`,
@@ -344,6 +367,35 @@ export default function LmsLessonEditor() {
   const removeLessonResource = (resourceIndex) => {
     const next = (selected?.resources || []).filter((_, i) => i !== resourceIndex);
     updateLessonField('resources', next);
+  };
+
+  const addLessonResourceLink = () => {
+    if (!selected) return;
+    const name = resourceLinkName.trim();
+    let url = resourceLinkUrl.trim();
+    if (!url) {
+      toast.error('Enter a resource URL');
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      toast.error('Enter a valid URL');
+      return;
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      toast.error('URL must start with http:// or https://');
+      return;
+    }
+    updateLessonField('resources', [
+      ...(selected.resources || []),
+      { name: name || url, url: parsed.toString(), type: 'link' },
+    ]);
+    setResourceLinkName('');
+    setResourceLinkUrl('');
+    toast.success('Resource link added');
   };
 
   const uploadLessonCover = async (file) => {
@@ -454,16 +506,26 @@ export default function LmsLessonEditor() {
     }
   };
 
-  const handleSave = async ({ silent = false, requireCurrentVideo = true } = {}) => {
+  const handleSave = async ({
+    silent = false,
+    requireCurrentVideo = true,
+    statusOverride,
+  } = {}) => {
     if (!course) return false;
-    // Only the lesson you're editing must have a video on draft save.
+    const nextStatus = statusOverride || course.status || 'Draft';
+    const savingAsPublished = nextStatus === 'Published';
+    // Only require complete lesson material when saving as Published.
     if (
       requireCurrentVideo
+      && savingAsPublished
       && tab === 'lessons'
       && selectedAssessmentIndex === null
       && selected
       && !validateCurrentLessonVideo()
     ) {
+      return false;
+    }
+    if (savingAsPublished && !validateAllLessonsHaveVideo(course.lessons || [])) {
       return false;
     }
     setSaving(true);
@@ -512,7 +574,7 @@ export default function LmsLessonEditor() {
         assessmentRequired: course.assessmentRequired,
         certificateTemplate: course.certificateTemplate || {},
         pricing: course.pricing || { isPaid: false, amount: 0, currency: 'usd' },
-        status: course.status,
+        status: nextStatus,
       });
       const saved = response.data?.data;
       setCourse(saved);
@@ -520,7 +582,15 @@ export default function LmsLessonEditor() {
       if (stillSelected) {
         setSelectedLessonId(String(stillSelected.id || stillSelected._id || ''));
       }
-      if (!silent) toast.success('Draft saved');
+      if (!silent) {
+        toast.success(
+          nextStatus === 'Draft' && course.status === 'Published'
+            ? 'Course moved back to draft'
+            : nextStatus === 'Draft'
+              ? 'Draft saved'
+              : 'Course saved',
+        );
+      }
       return true;
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to save');
@@ -551,13 +621,12 @@ export default function LmsLessonEditor() {
     if (!id) return;
     setCourseActionBusy(true);
     try {
-      const response = await axiosInstance.put(API_ROUTES.AGENCY.LMS.COURSE(id), {
-        status: 'Archived',
+      const ok = await handleSave({
+        silent: true,
+        requireCurrentVideo: false,
+        statusOverride: 'Archived',
       });
-      setCourse(response.data?.data);
-      toast.success('Course archived — hidden from caregiver catalog');
-    } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to archive course');
+      if (ok) toast.success('Course archived — hidden from caregiver catalog');
     } finally {
       setCourseActionBusy(false);
     }
@@ -567,13 +636,27 @@ export default function LmsLessonEditor() {
     if (!id) return;
     setCourseActionBusy(true);
     try {
-      const response = await axiosInstance.put(API_ROUTES.AGENCY.LMS.COURSE(id), {
-        status: 'Draft',
+      const ok = await handleSave({
+        silent: true,
+        requireCurrentVideo: false,
+        statusOverride: 'Draft',
       });
-      setCourse(response.data?.data);
-      toast.success('Course restored as draft');
-    } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to restore course');
+      if (ok) toast.success('Course moved back to draft');
+    } finally {
+      setCourseActionBusy(false);
+    }
+  };
+
+  const handleUnpublishCourse = async () => {
+    if (!id) return;
+    setCourseActionBusy(true);
+    try {
+      const ok = await handleSave({
+        silent: true,
+        requireCurrentVideo: false,
+        statusOverride: 'Draft',
+      });
+      if (ok) toast.success('Course unpublished — now a draft');
     } finally {
       setCourseActionBusy(false);
     }
@@ -596,6 +679,38 @@ export default function LmsLessonEditor() {
     }
   };
 
+  const remapAssessmentsToLessons = (prevLessons, nextLessons, assessments = []) => {
+    const keyByOldOrder = new Map();
+    (prevLessons || []).forEach((lesson, index) => {
+      const order = Number.isFinite(Number(lesson.order)) ? Number(lesson.order) : index;
+      keyByOldOrder.set(order, lessonKeyOf(lesson, index));
+    });
+    const orderByKey = new Map();
+    (nextLessons || []).forEach((lesson, index) => {
+      orderByKey.set(lessonKeyOf(lesson, index), index);
+    });
+    return (assessments || []).map((assessment) => {
+      const attachedKey = keyByOldOrder.get(Number(assessment.afterLessonOrder));
+      if (!attachedKey || !orderByKey.has(attachedKey)) return assessment;
+      return {
+        ...assessment,
+        afterLessonOrder: orderByKey.get(attachedKey),
+      };
+    });
+  };
+
+  const applyLessonOrder = (nextLessons, { selectKey } = {}) => {
+    if (!course) return;
+    const ordered = (nextLessons || []).map((lesson, index) => ({ ...lesson, order: index }));
+    const nextAssessments = remapAssessmentsToLessons(lessons, ordered, course.assessments || []);
+    setCourse({
+      ...course,
+      lessons: ordered,
+      assessments: nextAssessments,
+    });
+    if (selectKey) setSelectedLessonId(selectKey);
+  };
+
   const addLesson = () => {
     if (!course) return;
     const clientKey = `temp-${Date.now()}`;
@@ -612,9 +727,13 @@ export default function LmsLessonEditor() {
       resources: [],
       order: lessons.length,
     };
-    setCourse({ ...course, lessons: [...lessons, nextLesson] });
-    setSelectedLessonId(clientKey);
-    toast.success('Lesson added — save draft to keep it');
+    // Insert after the currently selected lesson so it doesn't land after a final assessment.
+    const insertAt = selectedIndex >= 0 ? selectedIndex + 1 : lessons.length;
+    const nextLessons = [...lessons];
+    nextLessons.splice(insertAt, 0, nextLesson);
+    applyLessonOrder(nextLessons, { selectKey: clientKey });
+    setSelectedAssessmentIndex(null);
+    toast.success('Lesson added — drag to reorder, then save draft');
   };
 
   const duplicateLesson = () => {
@@ -628,9 +747,12 @@ export default function LmsLessonEditor() {
       title: `${selected.title} (Copy)`,
       order: lessons.length,
     };
-    setCourse({ ...course, lessons: [...lessons, copy] });
-    setSelectedLessonId(clientKey);
-    toast.success('Lesson duplicated — save draft to keep it');
+    const insertAt = selectedIndex >= 0 ? selectedIndex + 1 : lessons.length;
+    const nextLessons = [...lessons];
+    nextLessons.splice(insertAt, 0, copy);
+    applyLessonOrder(nextLessons, { selectKey: clientKey });
+    setSelectedAssessmentIndex(null);
+    toast.success('Lesson duplicated — drag to reorder, then save draft');
   };
 
   const deleteLesson = () => {
@@ -640,11 +762,34 @@ export default function LmsLessonEditor() {
     }
     const key = lessonKeyOf(selected, selectedIndex);
     const next = lessons.filter((l, i) => lessonKeyOf(l, i) !== key);
-    setCourse({ ...course, lessons: next });
-    setSelectedLessonId(lessonKeyOf(next[0], 0));
+    applyLessonOrder(next, { selectKey: lessonKeyOf(next[0], 0) });
+    setSelectedAssessmentIndex(null);
+  };
+
+  const reorderLesson = (fromIndex, toIndex) => {
+    if (
+      fromIndex == null
+      || toIndex == null
+      || fromIndex === toIndex
+      || fromIndex < 0
+      || toIndex < 0
+      || fromIndex >= lessons.length
+      || toIndex >= lessons.length
+    ) {
+      return;
+    }
+    const nextLessons = [...lessons];
+    const [moved] = nextLessons.splice(fromIndex, 1);
+    nextLessons.splice(toIndex, 0, moved);
+    const movedKey = lessonKeyOf(moved, toIndex);
+    applyLessonOrder(nextLessons, { selectKey: movedKey });
+    setSelectedAssessmentIndex(null);
   };
 
   const descLen = htmlPlainLength(selected?.description || '');
+  const contentWords = htmlWordCount(selected?.contentHtml || '');
+  const selectedHasVideo = lessonHasVideo(selected);
+  const selectedHasReading = lessonHasReading(selected);
 
   if (loading) {
     return (
@@ -687,29 +832,53 @@ export default function LmsLessonEditor() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => setTab('lessons')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              onClick={() => {
+                const start = selectedIndex >= 0 ? selectedIndex : 0;
+                setCoursePreviewIndex(start);
+                setCoursePreviewOpen(true);
+              }}
+              disabled={!lessons.length}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             >
               <Eye size={14} /> Preview Course
             </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-            >
-              {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-              Save Draft
-            </button>
-            <button
-              type="button"
-              onClick={handlePublish}
-              disabled={publishing}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2.5 text-sm font-bold text-white hover:bg-primary-hover disabled:opacity-60"
-            >
-              {publishing ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
-              Publish Course
-            </button>
+            {course.status === 'Published' ? (
+              <button
+                type="button"
+                onClick={handleUnpublishCourse}
+                disabled={courseActionBusy || saving}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                {courseActionBusy || saving
+                  ? <Loader2 size={14} className="animate-spin" />
+                  : <ArchiveRestore size={14} />}
+                Unpublish to draft
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleSave({
+                  requireCurrentVideo: false,
+                  statusOverride: 'Draft',
+                })}
+                disabled={saving || courseActionBusy}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                Save Draft
+              </button>
+            )}
+            {course.status === 'Published' ? null : (
+              <button
+                type="button"
+                onClick={handlePublish}
+                disabled={publishing}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2.5 text-sm font-bold text-white hover:bg-primary-hover disabled:opacity-60"
+              >
+                {publishing ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                Publish Course
+              </button>
+            )}
           </div>
         </div>
 
@@ -1186,7 +1355,7 @@ export default function LmsLessonEditor() {
                 <option value="Archived">Archived</option>
               </select>
               <p className="mt-1 text-[11px] text-slate-500">
-                Prefer <strong>Publish Course</strong> in the header to publish and open enrollments.
+                Draft hides the course from caregivers. Save settings after changing status, or use <strong>Unpublish to draft</strong> in the header.
               </p>
             </div>
           </div>
@@ -1389,6 +1558,17 @@ export default function LmsLessonEditor() {
               Archive hides the course from the caregiver catalog. Delete permanently removes it and related enrollments/certificates.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
+              {course.status === 'Published' ? (
+                <button
+                  type="button"
+                  disabled={courseActionBusy || saving}
+                  onClick={handleUnpublishCourse}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  {courseActionBusy ? <Loader2 size={14} className="animate-spin" /> : <ArchiveRestore size={14} />}
+                  Unpublish to draft
+                </button>
+              ) : null}
               {course.status === 'Archived' ? (
                 <button
                   type="button"
@@ -1431,7 +1611,7 @@ export default function LmsLessonEditor() {
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 py-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Course outline</h3>
-                <p className="text-[11px] text-slate-400">Lessons & assessments</p>
+                <p className="text-[11px] text-slate-400">Drag lessons to reorder · assessments stay with their lesson</p>
               </div>
               <button
                 type="button"
@@ -1449,8 +1629,43 @@ export default function LmsLessonEditor() {
                 const quizzesHere = courseAssessments
                   .map((row, ai) => ({ row, ai }))
                   .filter(({ row }) => Number(row.afterLessonOrder) === lessonOrder);
+                const isDragging = dragLessonIndex === index;
+                const isDragOver = dragOverLessonIndex === index && dragLessonIndex !== index;
                 return (
-                  <div key={key} className="space-y-1">
+                  <div
+                    key={key}
+                    className={`space-y-1 rounded-xl transition ${
+                      isDragging ? 'opacity-50' : ''
+                    } ${isDragOver ? 'ring-2 ring-primary/40' : ''}`}
+                    draggable
+                    onDragStart={(e) => {
+                      setDragLessonIndex(index);
+                      setDragOverLessonIndex(index);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', String(index));
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverLessonIndex !== index) setDragOverLessonIndex(index);
+                    }}
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      setDragOverLessonIndex(index);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const from = Number(e.dataTransfer.getData('text/plain'));
+                      const fromIndex = Number.isFinite(from) ? from : dragLessonIndex;
+                      reorderLesson(fromIndex, index);
+                      setDragLessonIndex(null);
+                      setDragOverLessonIndex(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragLessonIndex(null);
+                      setDragOverLessonIndex(null);
+                    }}
+                  >
                     <button
                       type="button"
                       onClick={() => {
@@ -1459,16 +1674,24 @@ export default function LmsLessonEditor() {
                         setPreviewTab('lesson');
                         setBuilderSection('introduction');
                       }}
-                      className={`flex w-full items-center gap-3 rounded-xl p-2 text-left transition ${
+                      className={`flex w-full items-center gap-2 rounded-xl p-2 text-left transition ${
                         active && selectedAssessmentIndex === null
                           ? 'bg-primary/10 ring-1 ring-primary/30'
                           : 'hover:bg-slate-50'
                       }`}
                     >
+                      <span
+                        className="inline-flex cursor-grab touch-none text-slate-300 active:cursor-grabbing"
+                        title="Drag to reorder"
+                        onMouseDown={(e) => e.stopPropagation()}
+                      >
+                        <GripVertical size={16} />
+                      </span>
                       <img
                         src={lessonCoverOf(lesson, index)}
                         alt=""
                         className="h-12 w-14 shrink-0 rounded-lg object-cover"
+                        draggable={false}
                       />
                       <div className="min-w-0">
                         <p className={`truncate text-sm font-semibold ${active ? 'text-primary' : 'text-slate-900'}`}>
@@ -1755,9 +1978,33 @@ export default function LmsLessonEditor() {
                 </div>
 
                 <div>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-700">Learning Objectives</label>
+                  <textarea
+                    className={field}
+                    rows={3}
+                    value={(selected.learningObjectives || []).join('\n')}
+                    onChange={(e) => updateLessonField(
+                      'learningObjectives',
+                      e.target.value.split('\n'),
+                    )}
+                    placeholder="One objective per line"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">Saved with the draft — one objective per line.</p>
+                </div>
+
+                <div>
+                  <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+                    Each lesson needs <strong>either</strong> a video <strong>or</strong> reading content with at least{' '}
+                    <strong>{MIN_READING_WORDS} words</strong>
+                    {selectedHasVideo
+                      ? ' · Video ready'
+                      : selectedHasReading
+                        ? ' · Reading content ready'
+                        : ` · Needs video or ${MIN_READING_WORDS}+ words`}.
+                  </div>
                   <div className="mb-2 flex gap-1 border-b border-slate-100">
                     {[
-                      ['builder', 'Content Builder', FileText],
+                      ['builder', 'Reading content', FileText],
                       ['video', 'Video', PlayCircle],
                       ['documents', 'Documents', FileText],
                       ['resources', 'Resources', Link2],
@@ -1805,12 +2052,28 @@ export default function LmsLessonEditor() {
                             />
                           </div>
                         ) : (
-                          <textarea
-                            className={`${field} min-h-[180px] font-mono text-xs`}
-                            value={selected.contentHtml || ''}
-                            onChange={(e) => updateLessonField('contentHtml', e.target.value)}
-                            placeholder="Write lesson HTML / content…"
-                          />
+                          <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                              Reading content {!selectedHasVideo ? <span className="text-rose-500">*</span> : '(optional if video is set)'}
+                            </label>
+                            <LmsRichTextEditor
+                              value={selected.contentHtml || ''}
+                              onChange={(html) => updateLessonField('contentHtml', html)}
+                              placeholder={`Write the lesson reading content (minimum ${MIN_READING_WORDS} words if there is no video)…`}
+                              minHeight={220}
+                            />
+                            <p className={`mt-1 text-right text-[11px] ${
+                              selectedHasVideo || contentWords >= MIN_READING_WORDS
+                                ? 'text-emerald-600'
+                                : contentWords > 0
+                                  ? 'font-semibold text-amber-600'
+                                  : 'text-slate-400'
+                            }`}
+                            >
+                              {contentWords}/{MIN_READING_WORDS} words
+                              {selectedHasVideo ? ' · video covers this lesson' : ''}
+                            </p>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -1820,7 +2083,7 @@ export default function LmsLessonEditor() {
                     <div className="space-y-3">
                       <div>
                         <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                          Video URL <span className="text-rose-500">*</span>
+                          Video URL {!selectedHasReading ? <span className="text-rose-500">*</span> : '(optional if reading content is set)'}
                         </label>
                         <input
                           className={field}
@@ -1828,14 +2091,13 @@ export default function LmsLessonEditor() {
                           onChange={(e) => updateLessonField('videoUrl', e.target.value)}
                           onBlur={(e) => updateLessonField('videoUrl', toVideoEmbedUrl(e.target.value))}
                           placeholder="Paste YouTube link (watch, youtu.be, or embed)"
-                          required
                         />
                         <p className="mt-1.5 text-xs text-slate-500">
-                          Required. YouTube watch / share links are converted to embed format automatically.
+                          Optional when reading content has {MIN_READING_WORDS}+ words. YouTube links convert to embed format automatically.
                         </p>
-                        {!String(selected.videoUrl || '').trim() ? (
+                        {!selectedHasVideo && !selectedHasReading ? (
                           <p className="mt-1 text-xs font-semibold text-rose-600">
-                            Add a video URL before saving or moving to the next lesson.
+                            Add a video URL, or switch to Reading content and write at least {MIN_READING_WORDS} words.
                           </p>
                         ) : null}
                       </div>
@@ -1853,14 +2115,14 @@ export default function LmsLessonEditor() {
                         </p>
                       ) : (
                         <p className="text-xs text-slate-500">
-                          Add a video to auto-calculate lesson duration. Until then it defaults to {selected.durationMinutes || 10} min.
+                          Add a video to auto-calculate lesson duration. Reading lessons default to {selected.durationMinutes || 10} min.
                         </p>
                       )}
                     </div>
                   )}
 
                   {contentTab === 'documents' ? (
-                    <div className="space-y-3">
+                    <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
                       <div>
                         <label className="mb-1.5 block text-sm font-semibold text-slate-700">Upload documents</label>
                         <input
@@ -1891,38 +2153,40 @@ export default function LmsLessonEditor() {
                           PDF, Word, PowerPoint, Excel, or image · Max 2 MB
                         </p>
                       </div>
-                      {(selected.resources || []).length === 0 ? (
+                      {(selected.resources || []).filter(isDocumentResource).length === 0 ? (
                         <p className="rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-500">
                           No documents uploaded yet.
                         </p>
                       ) : (
                         <ul className="space-y-1.5">
                           {(selected.resources || []).map((resource, ri) => (
-                            <li
-                              key={`${resource.url}-${ri}`}
-                              className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
-                            >
-                              <FileText size={14} className="shrink-0 text-slate-500" />
-                              <a
-                                href={resource.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="min-w-0 flex-1 truncate text-xs font-semibold text-primary hover:underline"
+                            isDocumentResource(resource) ? (
+                              <li
+                                key={`${resource.url}-${ri}`}
+                                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
                               >
-                                {resource.name || 'Document'}
-                              </a>
-                              <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-500">
-                                {resource.type || 'file'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => removeLessonResource(ri)}
-                                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                                title="Remove"
-                              >
-                                <X size={14} />
-                              </button>
-                            </li>
+                                <FileText size={14} className="shrink-0 text-slate-500" />
+                                <a
+                                  href={resource.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="min-w-0 flex-1 truncate text-xs font-semibold text-primary hover:underline"
+                                >
+                                  {resource.name || 'Document'}
+                                </a>
+                                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-500">
+                                  {resource.type || 'file'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => removeLessonResource(ri)}
+                                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                  title="Remove"
+                                >
+                                  <X size={14} />
+                                </button>
+                              </li>
+                            ) : null
                           ))}
                         </ul>
                       )}
@@ -1930,48 +2194,67 @@ export default function LmsLessonEditor() {
                   ) : null}
 
                   {contentTab === 'resources' ? (
-                    <div className="space-y-2">
+                    <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
                       <p className="text-xs text-slate-500">
-                        Documents uploaded for this lesson appear here for caregivers under Resources.
+                        Add external links caregivers can open from this lesson (policies, websites, reference pages).
                       </p>
-                      {(selected.resources || []).length === 0 ? (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
+                        <input
+                          className={field}
+                          value={resourceLinkName}
+                          onChange={(e) => setResourceLinkName(e.target.value)}
+                          placeholder="Link name"
+                        />
+                        <input
+                          className={field}
+                          value={resourceLinkUrl}
+                          onChange={(e) => setResourceLinkUrl(e.target.value)}
+                          placeholder="https://example.com/resource"
+                        />
+                        <button
+                          type="button"
+                          onClick={addLessonResourceLink}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2.5 text-xs font-bold text-white hover:bg-primary-hover"
+                        >
+                          <Link2 size={13} /> Add link
+                        </button>
+                      </div>
+                      {(selected.resources || []).filter(isLinkResource).length === 0 ? (
                         <p className="rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-500">
-                          No resources yet. Upload files in the Documents tab.
+                          No resource links yet.
                         </p>
                       ) : (
                         <ul className="space-y-1.5">
                           {(selected.resources || []).map((resource, ri) => (
-                            <li key={`${resource.url}-res-${ri}`}>
-                              <a
-                                href={resource.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+                            isLinkResource(resource) ? (
+                              <li
+                                key={`${resource.url}-res-${ri}`}
+                                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
                               >
-                                <Link2 size={12} />
-                                {resource.name || resource.url}
-                              </a>
-                            </li>
+                                <Link2 size={14} className="shrink-0 text-slate-500" />
+                                <a
+                                  href={resource.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="min-w-0 flex-1 truncate text-xs font-semibold text-primary hover:underline"
+                                >
+                                  {resource.name || resource.url}
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => removeLessonResource(ri)}
+                                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                  title="Remove"
+                                >
+                                  <X size={14} />
+                                </button>
+                              </li>
+                            ) : null
                           ))}
                         </ul>
                       )}
                     </div>
                   ) : null}
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-sm font-semibold text-slate-700">Learning Objectives</label>
-                  <textarea
-                    className={field}
-                    rows={3}
-                    value={(selected.learningObjectives || []).join('\n')}
-                    onChange={(e) => updateLessonField(
-                      'learningObjectives',
-                      e.target.value.split('\n'),
-                    )}
-                    placeholder="One objective per line"
-                  />
-                  <p className="mt-1 text-[11px] text-slate-400">Saved with the draft — one objective per line.</p>
                 </div>
 
                 <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
@@ -2252,6 +2535,158 @@ export default function LmsLessonEditor() {
               >
                 <Plus size={14} /> Add blank assessment
               </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {coursePreviewOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+              <div>
+                <p className="text-sm font-bold text-slate-900">Course preview</p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {course.title}
+                  {' · '}
+                  How caregivers will see lessons (no unlock gates in this preview)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCoursePreviewOpen(false)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[240px_minmax(0,1fr)]">
+              <div className="max-h-[40vh] overflow-y-auto border-b border-slate-100 p-3 lg:max-h-none lg:border-r lg:border-b-0">
+                <p className="mb-2 px-1 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+                  Lessons
+                </p>
+                <div className="space-y-1">
+                  {lessons.map((lesson, index) => {
+                    const active = index === coursePreviewIndex;
+                    const hasVideo = lessonHasVideo(lesson);
+                    return (
+                      <button
+                        key={lessonKeyOf(lesson, index)}
+                        type="button"
+                        onClick={() => setCoursePreviewIndex(index)}
+                        className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left ${
+                          active ? 'bg-primary/10 text-primary' : 'hover:bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                          active ? 'bg-primary text-white' : 'bg-slate-100 text-slate-500'
+                        }`}
+                        >
+                          {index + 1}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold">{lesson.title || `Lesson ${index + 1}`}</span>
+                          <span className="text-[11px] text-slate-400">
+                            {hasVideo ? 'Video' : lessonHasReading(lesson) ? 'Reading' : 'Incomplete'}
+                            {' · '}
+                            {lesson.durationMinutes || 10} min
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="min-h-0 overflow-y-auto p-4 sm:p-5">
+                {(() => {
+                  const previewLesson = lessons[coursePreviewIndex];
+                  if (!previewLesson) {
+                    return <p className="text-sm text-slate-500">No lessons to preview yet.</p>;
+                  }
+                  const hasVideo = lessonHasVideo(previewLesson);
+                  return (
+                    <div className="space-y-4">
+                      <div>
+                        <h3 className="text-lg font-bold text-slate-900">
+                          Lesson {coursePreviewIndex + 1}: {previewLesson.title}
+                        </h3>
+                        {previewLesson.description ? (
+                          <div
+                            className="prose prose-sm mt-1 max-w-none text-sm text-slate-500 [&_a]:text-primary"
+                            dangerouslySetInnerHTML={{
+                              __html: DOMPurify.sanitize(previewLesson.description, {
+                                USE_PROFILES: { html: true },
+                              }),
+                            }}
+                          />
+                        ) : null}
+                      </div>
+
+                      {hasVideo ? (
+                        <RestrictedVideoPlayer
+                          url={previewLesson.videoUrl}
+                          title={previewLesson.title}
+                        />
+                      ) : null}
+
+                      {previewLesson.contentHtml ? (
+                        <div className="max-h-[360px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                          <div
+                            className="prose prose-sm max-w-none text-slate-700 [&_a]:text-primary [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4"
+                            dangerouslySetInnerHTML={{
+                              __html: DOMPurify.sanitize(previewLesson.contentHtml, {
+                                USE_PROFILES: { html: true },
+                              }),
+                            }}
+                          />
+                        </div>
+                      ) : !hasVideo ? (
+                        <p className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-500">
+                          This lesson has no video or reading content yet.
+                        </p>
+                      ) : null}
+
+                      {(previewLesson.keyTopics || []).length ? (
+                        <div>
+                          <p className="text-xs font-semibold tracking-wide text-slate-400 uppercase">Key topics</p>
+                          <ul className="mt-1.5 space-y-1">
+                            {previewLesson.keyTopics.map((topic) => (
+                              <li key={topic} className="flex items-start gap-1.5 text-sm text-slate-700">
+                                <CheckCircle2 size={14} className="mt-0.5 text-emerald-600" />
+                                {topic}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+                        <button
+                          type="button"
+                          disabled={coursePreviewIndex <= 0}
+                          onClick={() => setCoursePreviewIndex((i) => Math.max(0, i - 1))}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          <ArrowLeft size={14} /> Previous
+                        </button>
+                        <p className="text-xs font-medium text-slate-400">
+                          {coursePreviewIndex + 1} / {lessons.length}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={coursePreviewIndex >= lessons.length - 1}
+                          onClick={() => setCoursePreviewIndex((i) => Math.min(lessons.length - 1, i + 1))}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-sm font-semibold text-white hover:bg-primary-hover disabled:opacity-40"
+                        >
+                          Next <ArrowRight size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
           </div>
         </div>

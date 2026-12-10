@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -20,6 +20,7 @@ import API_ROUTES from '../../../api/apiRoutes';
 import { ROUTES } from '../../../routes/routes';
 import LmsCourseCheckout from '../../../components/lms/LmsCourseCheckout';
 import RestrictedVideoPlayer from '../../../components/lms/RestrictedVideoPlayer';
+import LmsReadingContent from '../../../components/lms/LmsReadingContent';
 import LmsCertificateCanvas from '../../../components/lms/LmsCertificateCanvas';
 import { getYouTubeVideoId } from '../../../utils/videoEmbed';
 import { isVideoWatched, markVideoWatched } from '../../../utils/lmsVideoProgress';
@@ -41,6 +42,7 @@ export default function LmsCoursePlayer() {
   const [showPayModal, setShowPayModal] = useState(false);
   const [navigating, setNavigating] = useState(false);
   const [watchedTick, setWatchedTick] = useState(0);
+  const [contentReadIds, setContentReadIds] = useState(() => new Set());
   const completingLessonRef = useRef('');
 
   const pickLessonIndex = (courseData, enrollmentData, preferred = 0) => {
@@ -133,6 +135,23 @@ export default function LmsCoursePlayer() {
     });
   }, [enrollment?.lessonVideoProgress, id]);
 
+  // Completed reading lessons stay unlocked after refresh.
+  useEffect(() => {
+    const doneIds = (enrollment?.completedLessonIds || []).map(String).filter(Boolean);
+    if (!doneIds.length) return;
+    setContentReadIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      doneIds.forEach((lessonKey) => {
+        if (!next.has(lessonKey)) {
+          next.add(lessonKey);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [enrollment?.completedLessonIds]);
+
   // Must stay above early returns — conditional useMemo crashes the player after load.
   const outlineItems = useMemo(() => {
     const items = [];
@@ -160,6 +179,8 @@ export default function LmsCoursePlayer() {
   };
 
   const lessonRequiresVideo = (row) => Boolean(getYouTubeVideoId(row?.videoUrl) || row?.videoUrl);
+  const lessonIsReading = (row) => !lessonRequiresVideo(row)
+    && (row?.deliveryType === 'reading' || Boolean(String(row?.contentHtml || '').trim()));
 
   const getServerVideoProgress = (lessonKey) => (
     (enrollment?.lessonVideoProgress || []).find(
@@ -181,6 +202,18 @@ export default function LmsCoursePlayer() {
     if (serverRow.watched && duration >= 15 && maxWatched / duration >= 0.95) return true;
     if (duration >= 15 && maxWatched / duration >= 0.95) return true;
     return false;
+  };
+
+  const isLessonMaterialDone = (row) => {
+    if (!row) return false;
+    const lessonKey = String(row.id || row._id || '');
+    if (completedSet.has(lessonKey)) return true;
+    if (lessonRequiresVideo(row)) return isLessonVideoDone(row);
+    if (lessonIsReading(row)) {
+      void watchedTick;
+      return contentReadIds.has(lessonKey);
+    }
+    return true;
   };
 
   const syncLessonVideoProgress = async (lessonKey, progress) => {
@@ -240,23 +273,36 @@ export default function LmsCoursePlayer() {
     if (!row) return false;
     const lessonKey = String(row.id || row._id || '');
     if (completedSet.has(lessonKey)) return true;
-    if (lessonRequiresVideo(row) && !isLessonVideoDone(row)) return false;
+    if (!isLessonMaterialDone(row)) return false;
     if (completingLessonRef.current === lessonKey) return false;
     completingLessonRef.current = lessonKey;
     try {
-      const serverRow = getServerVideoProgress(lessonKey) || {};
+      if (lessonRequiresVideo(row)) {
+        const serverRow = getServerVideoProgress(lessonKey) || {};
+        const response = await axiosInstance.post(
+          API_ROUTES.CAREGIVER.LMS.VIDEO_PROGRESS(id, lessonKey),
+          {
+            positionSeconds: Number(serverRow.positionSeconds) || 0,
+            maxWatchedSeconds: Number(serverRow.maxWatchedSeconds) || 0,
+            durationSeconds: Number(serverRow.durationSeconds) || 0,
+          },
+        );
+        setPayload(response.data?.data);
+        const done = (response.data?.data?.enrollment?.completedLessonIds || [])
+          .some((rowId) => String(rowId) === lessonKey);
+        if (done) markVideoWatched(id, lessonKey);
+        if (!quiet && done) {
+          toast.success('Lesson completed — next step unlocked');
+        }
+        return done;
+      }
+
       const response = await axiosInstance.post(
-        API_ROUTES.CAREGIVER.LMS.VIDEO_PROGRESS(id, lessonKey),
-        {
-          positionSeconds: Number(serverRow.positionSeconds) || 0,
-          maxWatchedSeconds: Number(serverRow.maxWatchedSeconds) || 0,
-          durationSeconds: Number(serverRow.durationSeconds) || 0,
-        },
+        API_ROUTES.CAREGIVER.LMS.COMPLETE_LESSON(id, lessonKey),
       );
       setPayload(response.data?.data);
       const done = (response.data?.data?.enrollment?.completedLessonIds || [])
         .some((rowId) => String(rowId) === lessonKey);
-      if (done) markVideoWatched(id, lessonKey);
       if (!quiet && done) {
         toast.success('Lesson completed — next step unlocked');
       }
@@ -267,6 +313,42 @@ export default function LmsCoursePlayer() {
       }
     }
   };
+
+  const handleReadingComplete = useCallback(async (row) => {
+    if (!row || !id) return;
+    const lessonKey = String(row.id || row._id || '');
+    if (!lessonKey) return;
+    setContentReadIds((prev) => {
+      if (prev.has(lessonKey)) return prev;
+      const next = new Set(prev);
+      next.add(lessonKey);
+      return next;
+    });
+    setWatchedTick((n) => n + 1);
+    if (completingLessonRef.current === lessonKey) return;
+    completingLessonRef.current = lessonKey;
+    try {
+      const response = await axiosInstance.post(
+        API_ROUTES.CAREGIVER.LMS.COMPLETE_LESSON(id, lessonKey),
+      );
+      const data = response.data?.data;
+      setPayload(data);
+      const alreadyDone = (data?.enrollment?.completedLessonIds || [])
+        .some((rowId) => String(rowId) === lessonKey);
+      if (alreadyDone) {
+        toast.success('Lesson completed — next step unlocked');
+      }
+    } catch (error) {
+      // Keep local scroll progress; user can retry via Next.
+      if (error.response?.status !== 403) {
+        toast.error(error.response?.data?.message || 'Unable to mark reading complete');
+      }
+    } finally {
+      if (completingLessonRef.current === lessonKey) {
+        completingLessonRef.current = '';
+      }
+    }
+  }, [id]);
 
   /** After the lesson video is fully watched, server progress sync unlocks the pathway. */
   const handleLessonVideoWatched = () => {
@@ -329,7 +411,11 @@ export default function LmsCoursePlayer() {
         if (gate && !completedSet.has(String(gate.id || gate._id))) {
           const ok = await ensureLessonCompleted(gate);
           if (!ok) {
-            toast.info('Watch the full lesson video, then continue to unlock this assessment');
+            toast.info(
+              lessonRequiresVideo(gate)
+                ? 'Watch the full lesson video, then continue to unlock this assessment'
+                : 'Finish reading the lesson content (scroll to the bottom), then continue',
+            );
             return;
           }
         }
@@ -388,8 +474,12 @@ export default function LmsCoursePlayer() {
       return;
     }
 
-    if (!isLessonVideoDone(lesson)) {
-      toast.info('Watch the full lesson video before continuing');
+    if (!isLessonMaterialDone(lesson)) {
+      toast.info(
+        lessonRequiresVideo(lesson)
+          ? 'Watch the full lesson video before continuing'
+          : 'Scroll the reading content to the bottom before continuing',
+      );
       return;
     }
 
@@ -799,16 +889,18 @@ export default function LmsCoursePlayer() {
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           {contentTab !== 'quiz' && lesson ? (
             <>
-              <RestrictedVideoPlayer
-                url={lesson.videoUrl}
-                title={lesson.title}
-                courseId={id}
-                lessonId={lesson.id || lesson._id}
-                serverProgress={getServerVideoProgress(lesson.id || lesson._id)}
-                onWatched={handleLessonVideoWatched}
-                onProgressSync={handleVideoProgressSync}
-              />
-              <h2 className="mt-4 text-lg font-bold text-slate-900">
+              {lessonRequiresVideo(lesson) ? (
+                <RestrictedVideoPlayer
+                  url={lesson.videoUrl}
+                  title={lesson.title}
+                  courseId={id}
+                  lessonId={lesson.id || lesson._id}
+                  serverProgress={getServerVideoProgress(lesson.id || lesson._id)}
+                  onWatched={handleLessonVideoWatched}
+                  onProgressSync={handleVideoProgressSync}
+                />
+              ) : null}
+              <h2 className={`${lessonRequiresVideo(lesson) ? 'mt-4' : ''} text-lg font-bold text-slate-900`}>
                 Lesson {lessonIndex + 1}: {lesson.title}
               </h2>
               {lesson.description ? (
@@ -855,21 +947,40 @@ export default function LmsCoursePlayer() {
                 </div>
               ) : (
                 <div className="mt-3 space-y-3">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Key Topics</p>
-                    <ul className="mt-1 space-y-1">
-                      {(lesson.keyTopics || []).map((t) => (
-                        <li key={t} className="flex items-start gap-2 text-sm text-slate-700">
-                          <CheckCircle2 size={14} className="mt-0.5 text-emerald-600" />
-                          {t}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div
-                    className="prose prose-sm max-w-none text-slate-700"
-                    dangerouslySetInnerHTML={{ __html: lesson.contentHtml || '<p>No content yet.</p>' }}
-                  />
+                  {(lesson.keyTopics || []).length ? (
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Key Topics</p>
+                      <ul className="mt-1 space-y-1">
+                        {(lesson.keyTopics || []).map((t) => (
+                          <li key={t} className="flex items-start gap-2 text-sm text-slate-700">
+                            <CheckCircle2 size={14} className="mt-0.5 text-emerald-600" />
+                            {t}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  {lessonIsReading(lesson) ? (
+                    <LmsReadingContent
+                      key={String(lesson.id || lesson._id || lessonIndex)}
+                      resetKey={String(lesson.id || lesson._id || lessonIndex)}
+                      html={lesson.contentHtml || ''}
+                      completed={
+                        completedSet.has(String(lesson.id || lesson._id))
+                        || contentReadIds.has(String(lesson.id || lesson._id))
+                      }
+                      onComplete={() => handleReadingComplete(lesson)}
+                    />
+                  ) : lesson.contentHtml ? (
+                    <div
+                      className="prose prose-sm max-w-none text-slate-700"
+                      dangerouslySetInnerHTML={{
+                        __html: DOMPurify.sanitize(lesson.contentHtml, { USE_PROFILES: { html: true } }),
+                      }}
+                    />
+                  ) : null}
+
                   {(() => {
                     const nextIndex = lessonIndex + 1;
                     const nextLesson = lessons[nextIndex];
@@ -881,9 +992,12 @@ export default function LmsCoursePlayer() {
                         && !passedAssessmentIds.has(String(row.id || row._id)),
                     );
                     const nextLocked = Boolean(nextLesson?.locked) && Boolean(enrollment?.needsPayment);
-                    const needsWatch = !isLessonVideoDone(lesson);
+                    const needsMaterial = !isLessonMaterialDone(lesson);
                     const atStart = lessonIndex <= 0 && contentTab !== 'quiz';
                     const atEnd = nextIndex >= lessons.length && !assessmentAfterThis;
+                    const continueLabel = lessonRequiresVideo(lesson)
+                      ? 'Watch full video to continue'
+                      : 'Finish reading to continue';
 
                     return (
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
@@ -898,17 +1012,17 @@ export default function LmsCoursePlayer() {
                         <button
                           type="button"
                           onClick={goNextLesson}
-                          disabled={navigating || (atEnd && !nextLocked && !needsWatch)}
+                          disabled={navigating || (atEnd && !nextLocked && !needsMaterial)}
                           className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:opacity-60 ${
-                            nextLocked || needsWatch
+                            nextLocked || needsMaterial
                               ? 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                               : 'bg-primary text-white hover:bg-primary-hover'
                           }`}
                         >
                           {navigating ? <Loader2 size={14} className="animate-spin" /> : null}
-                          {nextLocked || needsWatch ? <Lock size={14} /> : <ArrowRight size={14} />}
-                          {needsWatch
-                            ? 'Watch full video to continue'
+                          {nextLocked || needsMaterial ? <Lock size={14} /> : <ArrowRight size={14} />}
+                          {needsMaterial
+                            ? continueLabel
                             : nextLocked
                               ? `Unlock next · ${course.priceLabel || 'Pay'}`
                               : assessmentAfterThis

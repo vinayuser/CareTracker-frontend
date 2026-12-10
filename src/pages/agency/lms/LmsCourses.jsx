@@ -4,6 +4,7 @@ import {
   Archive,
   ArchiveRestore,
   BookOpen,
+  CalendarDays,
   Clock3,
   GraduationCap,
   ListOrdered,
@@ -19,6 +20,17 @@ import { toast } from 'react-toastify';
 import axiosInstance from '../../../api/axiosInstance';
 import API_ROUTES from '../../../api/apiRoutes';
 import { ROUTES } from '../../../routes/routes';
+
+function formatCreatedDate(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
 
 const COVERS = [
   'https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?auto=format&fit=crop&w=800&q=70',
@@ -128,12 +140,20 @@ export default function LmsCourses() {
                 Build caregiver training with AI, edit lessons, enroll staff, and issue certificates.
               </p>
             </div>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to={`${ROUTES.AGENCY_LMS_BUILDER}?mode=manual`}
+              className="inline-flex items-center gap-2 rounded-xl border border-white/40 bg-white/10 px-4 py-2.5 text-sm font-bold text-white hover:bg-white/20"
+            >
+              <Plus size={16} /> Create manually
+            </Link>
             <Link
               to={ROUTES.AGENCY_LMS_BUILDER}
               className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-primary shadow-sm hover:bg-slate-50"
             >
-              <Sparkles size={16} /> AI Course Builder
+              <Sparkles size={16} /> Create with AI
             </Link>
+          </div>
           </div>
         </div>
 
@@ -166,10 +186,16 @@ export default function LmsCourses() {
             Search
           </button>
           <Link
+            to={`${ROUTES.AGENCY_LMS_BUILDER}?mode=manual`}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Plus size={15} /> Create manually
+          </Link>
+          <Link
             to={ROUTES.AGENCY_LMS_BUILDER}
             className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2.5 text-sm font-bold text-white hover:bg-primary-hover"
           >
-            <Plus size={15} /> New course
+            <Sparkles size={15} /> Create with AI
           </Link>
         </div>
       </div>
@@ -180,13 +206,21 @@ export default function LmsCourses() {
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-6 py-20 text-center shadow-sm">
           <BookOpen className="mx-auto text-slate-300" size={36} />
           <h3 className="mt-3 text-base font-bold text-slate-900">No courses yet</h3>
-          <p className="mt-1 text-sm text-slate-500">Generate your first course with AI, then review and publish.</p>
-          <Link
-            to={ROUTES.AGENCY_LMS_BUILDER}
-            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-hover"
-          >
-            <Sparkles size={15} /> Create with AI
-          </Link>
+          <p className="mt-1 text-sm text-slate-500">Create a course manually or generate one with AI, then review and publish.</p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Link
+              to={`${ROUTES.AGENCY_LMS_BUILDER}?mode=manual`}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Plus size={15} /> Create manually
+            </Link>
+            <Link
+              to={ROUTES.AGENCY_LMS_BUILDER}
+              className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-hover"
+            >
+              <Sparkles size={15} /> Create with AI
+            </Link>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -210,6 +244,12 @@ export default function LmsCourses() {
               <div className="flex flex-1 flex-col p-4">
                 <p className="line-clamp-2 text-sm text-slate-600">{course.description || 'No description'}</p>
                 <div className="mt-3 flex flex-wrap gap-3 text-xs font-medium text-slate-500">
+                  {formatCreatedDate(course.createdAt) ? (
+                    <span className="inline-flex items-center gap-1">
+                      <CalendarDays size={12} />
+                      Created {formatCreatedDate(course.createdAt)}
+                    </span>
+                  ) : null}
                   <span className="inline-flex items-center gap-1"><Clock3 size={12} />{course.durationLabel || `${course.durationMinutes || 0} min`}</span>
                   <span className="inline-flex items-center gap-1"><ListOrdered size={12} />{course.lessonCount || 0} lessons</span>
                   <span>{course.level}</span>

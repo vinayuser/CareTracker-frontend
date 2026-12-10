@@ -74,16 +74,6 @@ export default function LmsRichTextEditor({
   );
 }
 
-/** Plain-text length of HTML for counters / previews. */
-export function htmlPlainLength(html = '') {
-  return String(html || '')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .length;
-}
-
 /** Strip tags for one-line previews. */
 export function htmlToPlainText(html = '') {
   return String(html || '')
@@ -96,4 +86,16 @@ export function htmlToPlainText(html = '') {
     .replace(/&gt;/gi, '>')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** Plain-text length of HTML for counters / previews. */
+export function htmlPlainLength(html = '') {
+  return htmlToPlainText(html).length;
+}
+
+/** Word count of HTML plain text (for reading-lesson minimums). */
+export function htmlWordCount(html = '') {
+  const plain = htmlToPlainText(html);
+  if (!plain) return 0;
+  return plain.split(/\s+/).filter(Boolean).length;
 }

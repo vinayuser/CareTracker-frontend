@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
   Clock3,
   Edit3,
+  FileText,
   ListOrdered,
   Loader2,
   Sparkles,
@@ -23,7 +24,7 @@ const DURATIONS = [
   { label: '90 Minutes', value: 90 },
   { label: '2 Hours', value: 120 },
 ];
-const LESSON_COUNTS = [3, 4, 5, 6, 8];
+const LESSON_COUNTS = [1, 2, 3, 4, 5, 6, 8];
 const FORMATS = ['Mixed Learning', 'Video-led', 'Reading + Quiz', 'Hands-on Focus'];
 
 const field =
@@ -35,16 +36,19 @@ const HERO =
 
 export default function LmsCourseBuilder() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialMode = searchParams.get('mode') === 'manual' ? 'manual' : 'ai';
+  const [createMode, setCreateMode] = useState(initialMode);
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState(null);
   const [form, setForm] = useState({
     category: 'Caregiver Training',
     level: 'Beginner',
-    title: 'Personal Care & Patient Safety',
-    description: 'Teach caregivers essential personal care techniques and patient safety practices for home care visits.',
+    title: '',
+    description: '',
     targetAudience: 'Caregiver',
     durationMinutes: 60,
-    lessonCount: 5,
+    lessonCount: 3,
     learningFormat: 'Mixed Learning',
     assessmentRequired: true,
     additionalInstructions: '',
@@ -60,22 +64,50 @@ export default function LmsCourseBuilder() {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const previewLessons = useMemo(() => preview?.lessons || [], [preview]);
   const step = preview ? 2 : 1;
+  const isManual = createMode === 'manual';
+
+  const createCourseDraft = async ({ useAi }) => {
+    const title = String(form.title || '').trim();
+    if (!title) {
+      toast.error('Enter a course title');
+      return null;
+    }
+    const response = await axiosInstance.post(API_ROUTES.AGENCY.LMS.COURSES, {
+      ...form,
+      title,
+      useAi: Boolean(useAi),
+      assessmentRequired: Boolean(form.assessmentRequired),
+      durationMinutes: Number(form.durationMinutes),
+      lessonCount: Number(form.lessonCount),
+    });
+    return response.data?.data || null;
+  };
 
   const handleGenerate = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const response = await axiosInstance.post(API_ROUTES.AGENCY.LMS.COURSES, {
-        ...form,
-        useAi: true,
-        assessmentRequired: Boolean(form.assessmentRequired),
-        durationMinutes: Number(form.durationMinutes),
-        lessonCount: Number(form.lessonCount),
-      });
-      setPreview(response.data?.data);
+      const data = await createCourseDraft({ useAi: true });
+      if (!data) return;
+      setPreview(data);
       toast.success('Course draft generated');
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to generate course');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCreateManual = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const data = await createCourseDraft({ useAi: false });
+      if (!data?.id) return;
+      toast.success('Blank course draft created — add lessons in the editor');
+      navigate(ROUTES.AGENCY_LMS_COURSE_LESSONS.replace(':id', data.id));
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to create course');
     } finally {
       setSaving(false);
     }
@@ -107,9 +139,13 @@ export default function LmsCourseBuilder() {
             <span className="mx-1.5 text-slate-300">/</span>
             AI Course Builder
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">AI Course Generator</h1>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
+            {isManual ? 'Create course manually' : 'AI Course Generator'}
+          </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Create professional healthcare training courses in minutes with AI.
+            {isManual
+              ? 'Start from a blank draft, then add your own lessons, video, or reading content.'
+              : 'Create professional healthcare training courses in minutes with AI.'}
           </p>
         </div>
 
@@ -143,17 +179,42 @@ export default function LmsCourseBuilder() {
       </div>
 
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
-        {/* LEFT — Generator form */}
-        <form onSubmit={handleGenerate} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {/* LEFT — Generator / manual form */}
+        <form
+          onSubmit={isManual ? handleCreateManual : handleGenerate}
+          className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+        >
           <div className="border-b border-slate-100 bg-slate-50/80 px-5 py-4">
             <div className="flex items-center gap-2">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Wand2 size={16} />
+                {isManual ? <FileText size={16} /> : <Wand2 size={16} />}
               </span>
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Course setup</h2>
-                <p className="text-xs text-slate-500">Tell AI what to build for your caregivers</p>
+                <p className="text-xs text-slate-500">
+                  {isManual ? 'Create a blank draft you edit yourself' : 'Tell AI what to build for your caregivers'}
+                </p>
               </div>
+            </div>
+            <div className="mt-3 flex gap-1 rounded-xl bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => { setCreateMode('manual'); setPreview(null); }}
+                className={`flex-1 rounded-lg px-3 py-2 text-xs font-bold ${
+                  isManual ? 'bg-white text-primary shadow-sm' : 'text-slate-500'
+                }`}
+              >
+                Create manually
+              </button>
+              <button
+                type="button"
+                onClick={() => { setCreateMode('ai'); setPreview(null); }}
+                className={`flex-1 rounded-lg px-3 py-2 text-xs font-bold ${
+                  !isManual ? 'bg-white text-primary shadow-sm' : 'text-slate-500'
+                }`}
+              >
+                Create with AI
+              </button>
             </div>
           </div>
 
@@ -179,11 +240,23 @@ export default function LmsCourseBuilder() {
               </div>
               <div>
                 <label className={label}>Course Title</label>
-                <input className={field} value={form.title} onChange={set('title')} required />
+                <input
+                  className={field}
+                  value={form.title}
+                  onChange={set('title')}
+                  placeholder={isManual ? 'e.g. Infection Control Basics' : 'Course title'}
+                  required
+                />
               </div>
               <div>
                 <label className={label}>Course Description</label>
-                <textarea className={field} rows={3} value={form.description} onChange={set('description')} />
+                <textarea
+                  className={field}
+                  rows={3}
+                  value={form.description}
+                  onChange={set('description')}
+                  placeholder={isManual ? 'Optional — you can finish this in the editor' : 'Course description'}
+                />
               </div>
               <div>
                 <label className={label}>Target Audience / Job Role</label>
@@ -216,7 +289,7 @@ export default function LmsCourseBuilder() {
                     value={form.lessonCount}
                     onChange={(e) => setForm((f) => ({ ...f, lessonCount: Number(e.target.value) }))}
                   >
-                    {LESSON_COUNTS.map((n) => <option key={n} value={n}>{n} Lessons</option>)}
+                    {LESSON_COUNTS.map((n) => <option key={n} value={n}>{n} Lesson{n === 1 ? '' : 's'}</option>)}
                   </select>
                 </div>
                 <div>
@@ -237,58 +310,76 @@ export default function LmsCourseBuilder() {
                   </select>
                 </div>
               </div>
-              <div>
-                <label className={label}>Additional Instructions for AI <span className="font-normal text-slate-400">(optional)</span></label>
-                <textarea
-                  className={field}
-                  rows={2}
-                  value={form.additionalInstructions}
-                  onChange={set('additionalInstructions')}
-                  placeholder="Focus on infection control and home-visit hygiene…"
-                />
-              </div>
+              {!isManual ? (
+                <div>
+                  <label className={label}>Additional Instructions for AI <span className="font-normal text-slate-400">(optional)</span></label>
+                  <textarea
+                    className={field}
+                    rows={2}
+                    value={form.additionalInstructions}
+                    onChange={set('additionalInstructions')}
+                    placeholder="Focus on infection control and home-visit hygiene…"
+                  />
+                </div>
+              ) : null}
             </section>
 
-            <section className="space-y-3.5 border-t border-slate-100 pt-5">
-              <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">3</span>
-                <h3 className="text-sm font-bold text-slate-900">AI Content Generation</h3>
-              </div>
-              <div className="space-y-2.5 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
-                {[
-                  ['description', 'Generate Course Description'],
-                  ['objectives', 'Generate Learning Objectives'],
-                  ['lessons', 'Generate Lesson Plans & Topics'],
-                  ['quiz', 'Generate Quiz & Assessment Questions'],
-                  ['roleMaterials', 'Generate Role-Specific Training Materials'],
-                ].map(([key, text]) => (
-                  <label key={key} className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(form.generate[key])}
-                      onChange={(e) => setForm((f) => ({
-                        ...f,
-                        generate: { ...f.generate, [key]: e.target.checked },
-                      }))}
-                      className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary"
-                    />
-                    {text}
-                  </label>
-                ))}
-              </div>
+            {isManual ? (
+              <section className="space-y-3.5 border-t border-slate-100 pt-5">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
+                  Creates a draft with empty lesson placeholders. You add video or 500+ word reading content in the lesson editor.
+                </div>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-primary-hover disabled:opacity-60"
+                >
+                  {saving ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+                  Create blank course
+                </button>
+              </section>
+            ) : (
+              <section className="space-y-3.5 border-t border-slate-100 pt-5">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">3</span>
+                  <h3 className="text-sm font-bold text-slate-900">AI Content Generation</h3>
+                </div>
+                <div className="space-y-2.5 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
+                  {[
+                    ['description', 'Generate Course Description'],
+                    ['objectives', 'Generate Learning Objectives'],
+                    ['lessons', 'Generate Lesson Plans & Topics'],
+                    ['quiz', 'Generate Quiz & Assessment Questions'],
+                    ['roleMaterials', 'Generate Role-Specific Training Materials'],
+                  ].map(([key, text]) => (
+                    <label key={key} className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(form.generate[key])}
+                        onChange={(e) => setForm((f) => ({
+                          ...f,
+                          generate: { ...f.generate, [key]: e.target.checked },
+                        }))}
+                        className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary"
+                      />
+                      {text}
+                    </label>
+                  ))}
+                </div>
 
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-primary-hover disabled:opacity-60"
-              >
-                {saving ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                Generate Course with AI
-              </button>
-              <p className="text-center text-[11px] leading-relaxed text-slate-400">
-                AI-generated content should be reviewed by an authorized training administrator.
-              </p>
-            </section>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-primary-hover disabled:opacity-60"
+                >
+                  {saving ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+                  Generate Course with AI
+                </button>
+                <p className="text-center text-[11px] leading-relaxed text-slate-400">
+                  AI-generated content should be reviewed by an authorized training administrator.
+                </p>
+              </section>
+            )}
           </div>
         </form>
 
@@ -310,11 +401,15 @@ export default function LmsCourseBuilder() {
           {!preview ? (
             <div className="flex flex-col items-center justify-center px-6 py-24 text-center">
               <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                <Sparkles size={28} />
+                {isManual ? <FileText size={28} /> : <Sparkles size={28} />}
               </div>
-              <p className="mt-4 text-sm font-semibold text-slate-800">Your course preview will appear here</p>
+              <p className="mt-4 text-sm font-semibold text-slate-800">
+                {isManual ? 'Manual courses open in the editor' : 'Your course preview will appear here'}
+              </p>
               <p className="mt-1 max-w-xs text-xs text-slate-500">
-                Fill in course details and click Generate Course with AI to see the draft.
+                {isManual
+                  ? 'Enter a title and click Create blank course to start editing lessons yourself.'
+                  : 'Fill in course details and click Generate Course with AI to see the draft.'}
               </p>
             </div>
           ) : (
