@@ -2,6 +2,7 @@ import { DEFAULT_HR_MODULES } from '../../../constants/agencyModules';
 import PasswordPolicyHint from '../../ui/PasswordPolicyHint';
 import { PASSWORD_HINT, validatePassword } from '../../../utils/passwordValidation';
 import { ModulePermissionsFields } from './ModulePermissionsFields';
+import AddressAutocomplete from '../../maps/AddressAutocomplete';
 
 export const inputClass =
   'w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
@@ -302,7 +303,22 @@ export function HrFormFields({
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <Field label="Street Address">
-              <input type="text" value={form.streetAddress} onChange={set('streetAddress')} {...inputProps} placeholder="123 Main Street" />
+              <AddressAutocomplete
+                value={form.streetAddress}
+                className={inputClass}
+                placeholder="123 Main Street"
+                disabled={inputProps?.disabled}
+                readOnly={inputProps?.readOnly}
+                hint={false}
+                onChange={(value) => onChange('streetAddress', value)}
+                onPlaceSelect={(place) => {
+                  onChange('streetAddress', place.streetAddress || place.formattedAddress || '');
+                  if (place.city) onChange('city', place.city);
+                  if (place.state) onChange('state', place.state);
+                  if (place.zipCode) onChange('zipCode', place.zipCode);
+                  if (place.country) onChange('country', place.country);
+                }}
+              />
             </Field>
           </div>
           <Field label="City">

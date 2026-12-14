@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { loadStripe } from '@stripe/stripe-js';
 import {
   Elements,
@@ -12,7 +12,6 @@ import axiosInstance from '../../api/axiosInstance';
 import API_ROUTES from '../../api/apiRoutes';
 
 const publishableKey = String(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '').trim();
-const stripePromise = publishableKey ? loadStripe(publishableKey) : null;
 
 function CheckoutForm({ courseId, amount, onPaid }) {
   const stripe = useStripe();
@@ -80,8 +79,14 @@ export default function LmsCourseCheckout({
 }) {
   const [loading, setLoading] = useState(true);
   const [clientSecret, setClientSecret] = useState('');
+  const [stripeAccountId, setStripeAccountId] = useState('');
   const [amount, setAmount] = useState(0);
   const [error, setError] = useState('');
+
+  const stripePromise = useMemo(() => {
+    if (!publishableKey || !stripeAccountId) return null;
+    return loadStripe(publishableKey, { stripeAccount: stripeAccountId });
+  }, [stripeAccountId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,8 +103,14 @@ export default function LmsCourseCheckout({
           if (!cancelled) onPaid?.(null);
           return;
         }
+        if (!data?.stripeAccountId) {
+          throw new Error(
+            'Agency Stripe payouts are not connected. Ask your agency owner to connect Stripe in Settings.',
+          );
+        }
         if (!cancelled) {
           setClientSecret(data?.clientSecret || '');
+          setStripeAccountId(data.stripeAccountId);
           setAmount(Number(data?.amount) || 0);
         }
       } catch (err) {
@@ -145,6 +156,7 @@ export default function LmsCourseCheckout({
           </p>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
             Unlocks remaining lessons, final assessment, and certificate eligibility.
+            Payment goes to your agency via Stripe.
           </p>
           <div className="mt-4 flex items-end justify-between border-t border-slate-200 pt-3">
             <span className="text-xs font-semibold text-slate-500">Total due</span>

@@ -164,7 +164,10 @@ export default function EvvSettings() {
 
         <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
           <h2 className="text-base font-semibold text-gray-900">Soft geofence</h2>
-          <p className="mt-1 text-sm text-gray-500">Compare check-in GPS to client home / visit address.</p>
+          <p className="mt-1 text-sm text-gray-500">
+            Agency default radius for EVV check-in vs client home / visit address.
+            Individual clients can override this on their intake address geofence.
+          </p>
           <div className="mt-4 space-y-3">
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium text-gray-700">Radius (meters)</span>

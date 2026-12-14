@@ -296,6 +296,11 @@ const API_ROUTES = {
     DASHBOARD: '/agency/dashboard',
     EVV_SETTINGS: '/agency/evv/settings',
     SETTINGS: '/agency/settings',
+    STRIPE_CONNECT: {
+      STATUS: '/agency/stripe-connect/status',
+      ONBOARD: '/agency/stripe-connect/onboard',
+      DISCONNECT: '/agency/stripe-connect/disconnect',
+    },
     SUBSCRIPTION: {
       GET: '/agency/subscription',
       PAYMENT_INTENT: '/agency/subscription/payment/intent',
@@ -329,6 +334,7 @@ const API_ROUTES = {
     },
     LMS: {
       COURSES: '/agency/lms/courses',
+      PAYMENTS: '/agency/lms/payments',
       COURSE: (id) => `/agency/lms/courses/${id}`,
       PUBLISH: (id) => `/agency/lms/courses/${id}/publish`,
       ENROLLMENTS: (id) => `/agency/lms/courses/${id}/enrollments`,

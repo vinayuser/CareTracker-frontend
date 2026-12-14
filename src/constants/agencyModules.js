@@ -2,6 +2,7 @@
 export const OWNER_ONLY_MODULES = [
   'AGENCY_HR_STAFF',
   'AGENCY_SETTINGS',
+  'AGENCY_LMS_PAYMENTS',
 ];
 
 export const MODULE_GROUPS = [
@@ -93,6 +94,7 @@ export const MODULE_LABELS = {
   AGENCY_LMS_COURSES: 'LMS Courses',
   AGENCY_LMS_BUILDER: 'AI Course Builder',
   AGENCY_LMS_BRANDING: 'Certificate branding',
+  AGENCY_LMS_PAYMENTS: 'LMS Payments',
 };
 
 /** Derived from MODULE_GROUPS — do not edit manually */

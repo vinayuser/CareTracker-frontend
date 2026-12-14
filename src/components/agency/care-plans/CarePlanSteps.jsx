@@ -7,6 +7,7 @@ import {
 import { carePlanFieldMaxLength } from '../../../utils/carePlanFormValidation';
 import { RELATIONSHIPS } from '../../../utils/leadForm';
 import { Fragment } from 'react';
+import AddressAutocomplete from '../../maps/AddressAutocomplete';
 
 const inputClass = 'w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-100';
 const inputErrorClass = 'w-full rounded-xl border border-red-400 bg-white px-3 py-2.5 text-sm outline-none focus:border-red-500 focus:ring-2 focus:ring-red-200';
@@ -280,7 +281,24 @@ export function CarePlanStepOne({
           <div className="grid gap-4 sm:grid-cols-2">
             <InputOrRead label="Client Name" fieldKey="clientName" value={ci.clientName} onChange={patch('clientInfo', 'clientName')} readOnly={locked} className="sm:col-span-2" />
             <InputOrRead label="Date of Birth" type="date" value={ci.dob} onChange={patch('clientInfo', 'dob')} readOnly={locked} />
-            <InputOrRead label="Address" fieldKey="address" value={ci.address} onChange={patch('clientInfo', 'address')} readOnly={locked} className="sm:col-span-2" />
+            {locked ? (
+              <InputOrRead label="Address" fieldKey="address" value={ci.address} onChange={patch('clientInfo', 'address')} readOnly className="sm:col-span-2" />
+            ) : (
+              <Field label="Address" className="sm:col-span-2">
+                <AddressAutocomplete
+                  value={ci.address || ''}
+                  className={inputClass}
+                  hint={false}
+                  onChange={patch('clientInfo', 'address')}
+                  onPlaceSelect={(place) => onFormDataChange('clientInfo', {
+                    address: place.streetAddress || place.formattedAddress || '',
+                    city: place.city || ci.city,
+                    state: place.state || ci.state,
+                    zip: place.zipCode || ci.zip,
+                  })}
+                />
+              </Field>
+            )}
             <InputOrRead label="City" fieldKey="city" value={ci.city} onChange={patch('clientInfo', 'city')} readOnly={locked} />
             <InputOrRead label="State" fieldKey="state" value={ci.state} onChange={patch('clientInfo', 'state')} readOnly={locked} placeholder="TX" />
             <InputOrRead label="ZIP" fieldKey="zip" value={ci.zip} onChange={patch('clientInfo', 'zip')} readOnly={locked} error={errors['clientInfo.zip']} inputMode="numeric" placeholder="78701" />

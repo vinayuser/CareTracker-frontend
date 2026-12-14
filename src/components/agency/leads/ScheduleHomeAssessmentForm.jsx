@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Calendar, Clock, MapPin } from 'lucide-react';
+import { ArrowRight, Calendar, Clock } from 'lucide-react';
 import { formatDateUS, todayInputDate } from '../../../utils/dateFormat';
 import SubmitButton from '../../ui/SubmitButton';
+import AddressAutocomplete from '../../maps/AddressAutocomplete';
 
 const inputClass =
   'w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:bg-slate-50';
@@ -102,16 +103,16 @@ export default function ScheduleHomeAssessmentForm({
             </div>
           </Field>
           <Field label="Location" required className="sm:col-span-2" error={errors.location}>
-            <div className="relative">
-              <MapPin size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                disabled={readOnly}
-                value={form.location}
-                onChange={(e) => set('location', e.target.value)}
-                className={`${fieldClass('location')} pl-9`}
-                placeholder="Home address for assessment"
-              />
-            </div>
+            <AddressAutocomplete
+              showIcon
+              hint={false}
+              disabled={readOnly}
+              value={form.location}
+              className={fieldClass('location')}
+              placeholder="Home address for assessment"
+              onChange={(value) => set('location', value)}
+              onPlaceSelect={(place) => set('location', place.formattedAddress || place.streetAddress || '')}
+            />
           </Field>
           <Field label="Assessor" required className="sm:col-span-2" error={errors.assessorName}>
             <input

@@ -96,6 +96,8 @@ export default function LmsLessonEditor() {
   const [dragOverLessonIndex, setDragOverLessonIndex] = useState(null);
   const [resourceLinkName, setResourceLinkName] = useState('');
   const [resourceLinkUrl, setResourceLinkUrl] = useState('');
+  /** Draft string so spaces/commas work while typing (array parse only on blur/save). */
+  const [keyTopicsDraft, setKeyTopicsDraft] = useState('');
   const lessonCoverInputRef = useRef(null);
   const courseCoverInputRef = useRef(null);
   const lessonDocInputRef = useRef(null);
@@ -132,6 +134,17 @@ export default function LmsLessonEditor() {
   );
   const selected = lessons[selectedIndex] || lessons[0];
 
+  const parseKeyTopicsDraft = (raw) => String(raw || '')
+    .split(',')
+    .map((topic) => topic.trim())
+    .filter(Boolean);
+
+  /** Live preview of key topics while typing (draft), without breaking spaces/commas. */
+  const liveKeyTopics = useMemo(
+    () => parseKeyTopicsDraft(keyTopicsDraft),
+    [keyTopicsDraft],
+  );
+
   const updateLessonField = (fieldName, value) => {
     if (!course || !selected) return;
     const lessonKey = lessonKeyOf(selected, selectedIndex);
@@ -144,6 +157,17 @@ export default function LmsLessonEditor() {
       )),
     }));
   };
+
+  const commitKeyTopicsDraft = () => {
+    if (!selected) return;
+    updateLessonField('keyTopics', parseKeyTopicsDraft(keyTopicsDraft));
+  };
+
+  useEffect(() => {
+    setKeyTopicsDraft((selected?.keyTopics || []).join(', '));
+    // Reset draft when switching lessons only — not on every keyTopics array rewrite.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLessonId]);
 
   const lessonCoverOf = (lesson, index = 0) => (
     lesson?.coverImageUrl || THUMBS[index % THUMBS.length] || HERO
@@ -528,9 +552,23 @@ export default function LmsLessonEditor() {
     if (savingAsPublished && !validateAllLessonsHaveVideo(course.lessons || [])) {
       return false;
     }
+
+    // Commit in-progress key topics draft onto the selected lesson before building payload.
+    const draftTopics = parseKeyTopicsDraft(keyTopicsDraft);
+    const selectedKey = selected ? lessonKeyOf(selected, selectedIndex) : '';
+    const lessonsWithDraft = (course.lessons || []).map((lesson, index) => (
+      selectedKey && lessonKeyOf(lesson, index) === selectedKey
+        ? { ...lesson, keyTopics: draftTopics }
+        : lesson
+    ));
+    if (selectedKey) {
+      setCourse((prev) => ({ ...prev, lessons: lessonsWithDraft }));
+      setKeyTopicsDraft(draftTopics.join(', '));
+    }
+
     setSaving(true);
     try {
-      const lessonsPayload = (course.lessons || []).map(({ clientKey, isFreePreview, ...lesson }, index) => ({
+      const lessonsPayload = lessonsWithDraft.map(({ clientKey, isFreePreview, ...lesson }, index) => ({
         ...lesson,
         coverImageUrl: lesson.coverImageUrl || '',
         learningObjectives: Array.isArray(lesson.learningObjectives)
@@ -1406,7 +1444,7 @@ export default function LmsLessonEditor() {
               <div>
                 <p className="text-sm font-bold text-slate-900">Pricing</p>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Free courses enroll immediately. Paid courses collect Stripe payment before the caregiver can open lessons — unless you waive the fee when enrolling.
+                  Free courses enroll immediately. Paid courses collect Stripe payment into the agency owner’s connected Stripe account (Caretraqer takes $0) before caregivers can open remaining lessons — unless you waive the fee when enrolling. Connect Stripe under Agency Settings.
                 </p>
               </div>
               <button
@@ -1669,6 +1707,7 @@ export default function LmsLessonEditor() {
                     <button
                       type="button"
                       onClick={() => {
+                        commitKeyTopicsDraft();
                         setSelectedAssessmentIndex(null);
                         setSelectedLessonId(key);
                         setPreviewTab('lesson');
@@ -2044,12 +2083,14 @@ export default function LmsLessonEditor() {
                             <label className="mb-1.5 block text-xs font-semibold text-slate-600">Key topics (comma separated)</label>
                             <input
                               className={field}
-                              value={(selected.keyTopics || []).join(', ')}
-                              onChange={(e) => updateLessonField(
-                                'keyTopics',
-                                e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
-                              )}
+                              value={keyTopicsDraft}
+                              onChange={(e) => setKeyTopicsDraft(e.target.value)}
+                              onBlur={commitKeyTopicsDraft}
+                              placeholder="e.g. Hand washing technique, Use of gloves and PPE, Recognizing infection signs"
                             />
+                            <p className="mt-1 text-[11px] text-slate-400">
+                              Separate topics with commas. Spaces are allowed inside each topic.
+                            </p>
                           </div>
                         ) : (
                           <div>
@@ -2433,13 +2474,17 @@ export default function LmsLessonEditor() {
                     </div>
                     <div>
                       <p className="text-xs font-bold tracking-wide text-slate-400 uppercase">Key Topics</p>
-                      <ul className="mt-1.5 space-y-1">
-                        {(selected.keyTopics || []).map((t) => (
-                          <li key={t} className="flex items-start gap-1.5 text-xs text-slate-700">
-                            <CheckCircle2 size={12} className="mt-0.5 text-emerald-600" /> {t}
-                          </li>
-                        ))}
-                      </ul>
+                      {liveKeyTopics.length ? (
+                        <ul className="mt-1.5 space-y-1">
+                          {liveKeyTopics.map((t) => (
+                            <li key={t} className="flex items-start gap-1.5 text-xs text-slate-700">
+                              <CheckCircle2 size={12} className="mt-0.5 text-emerald-600" /> {t}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-1.5 text-xs text-slate-400">No key topics yet.</p>
+                      )}
                     </div>
                     {(selected.learningObjectives || []).filter((o) => String(o || '').trim()).length ? (
                       <div className="rounded-xl border border-amber-100 bg-amber-50 p-3">
@@ -2606,6 +2651,12 @@ export default function LmsLessonEditor() {
                     return <p className="text-sm text-slate-500">No lessons to preview yet.</p>;
                   }
                   const hasVideo = lessonHasVideo(previewLesson);
+                  const previewTopics = (
+                    selected
+                    && lessonKeyOf(previewLesson, coursePreviewIndex) === lessonKeyOf(selected, selectedIndex)
+                  )
+                    ? liveKeyTopics
+                    : (previewLesson.keyTopics || []);
                   return (
                     <div className="space-y-4">
                       <div>
@@ -2648,11 +2699,11 @@ export default function LmsLessonEditor() {
                         </p>
                       ) : null}
 
-                      {(previewLesson.keyTopics || []).length ? (
+                      {previewTopics.length ? (
                         <div>
                           <p className="text-xs font-semibold tracking-wide text-slate-400 uppercase">Key topics</p>
                           <ul className="mt-1.5 space-y-1">
-                            {previewLesson.keyTopics.map((topic) => (
+                            {previewTopics.map((topic) => (
                               <li key={topic} className="flex items-start gap-1.5 text-sm text-slate-700">
                                 <CheckCircle2 size={14} className="mt-0.5 text-emerald-600" />
                                 {topic}

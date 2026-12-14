@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Navigate } from 'react-router-dom';
-import { Building2, CheckCircle2, Save, XCircle } from 'lucide-react';
+import {
+  Building2,
+  CheckCircle2,
+  CreditCard,
+  Save,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react';
 import { toast } from 'react-toastify';
 import axiosInstance from '../../api/axiosInstance';
 import API_ROUTES from '../../api/apiRoutes';
@@ -17,12 +24,22 @@ import {
   updateProfile,
 } from '../../redux/slices/authSlice';
 import { normalizeUsername, usernameTakenMessage, validateUsername } from '../../utils/usernameValidation';
+import AddressAutocomplete from '../../components/maps/AddressAutocomplete';
+import AgencyStripeConnectCard from '../../components/agency/AgencyStripeConnectCard';
 
 const inputClass =
-  'w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/15';
+  'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/15';
 
 const readOnlyInputClass =
   'w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700';
+
+const labelClass = 'mb-1.5 block text-[13px] font-medium text-slate-600';
+
+const TABS = [
+  { id: 'profile', label: 'Agency profile', icon: Building2 },
+  { id: 'payouts', label: 'Stripe payouts', icon: CreditCard },
+  { id: 'security', label: 'Security', icon: ShieldCheck },
+];
 
 const EMPTY_FORM = {
   name: '',
@@ -42,6 +59,7 @@ export default function AgencySettings() {
   const authUser = useSelector((state) => state.auth.user);
   const role = normalizeRole(authUser?.role);
 
+  const [tab, setTab] = useState('profile');
   const [form, setForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
   const [saving, runLocked] = useSubmitLock();
@@ -218,7 +236,6 @@ export default function AgencySettings() {
         }
       } catch (error) {
         if (typeof error === 'string' || error?.message) {
-          // updateProfile already toasts on failure
           if (!error?.response) return;
         }
         toast.error(error.response?.data?.message || 'Failed to save agency settings');
@@ -228,136 +245,194 @@ export default function AgencySettings() {
 
   if (loading) {
     return (
-      <div className="flex min-h-[40vh] items-center justify-center text-sm text-gray-500">
+      <div className="flex min-h-[40vh] items-center justify-center text-sm text-slate-500">
         Loading agency settings…
       </div>
     );
   }
 
+  const agencyName = form.name || authUser?.agencyName || 'Your agency';
+
   return (
-    <div className="mx-auto max-w-2xl space-y-6 pb-10">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-primary">Agency</p>
-        <h1 className="text-2xl font-bold text-gray-900">Settings</h1>
-        <p className="mt-1 text-sm text-gray-500">
-          Logo and contact details used on assessment form headers and PDF footers.
-        </p>
-      </div>
-
-      <form onSubmit={handleSave} className="space-y-6 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-        <div className="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3 text-sm text-blue-900">
-          <Building2 size={18} className="mt-0.5 shrink-0 text-blue-600" />
-          <div>
-            <p className="font-semibold">{form.name || authUser?.agencyName || 'Your agency'}</p>
-            <p className="mt-0.5 text-blue-800/80">
-              Shown as branding on printed assessment forms.
-            </p>
-          </div>
-        </div>
-
-        <AssessorPhotoUpload
-          label="Agency logo"
-          shape="square"
-          uploadLabel={form.logo ? 'Change logo' : 'Upload logo'}
-          hint="PNG or JPG with a transparent or white background works best."
-          value={form.logo}
-          onChange={(logo) => setForm((prev) => ({ ...prev, logo }))}
-        />
-
+    <div className="space-y-5 pb-10">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-gray-900">Form footer contact details</h2>
-          <p className="mt-1 text-xs text-gray-500">
-            These appear on assessment form headers and PDF footers.
+          <h1 className="text-2xl font-bold text-slate-900">Settings</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Agency branding, contact details, Stripe payouts, and account security.
           </p>
         </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block sm:col-span-2">
-            <span className="mb-1.5 block text-sm font-medium text-gray-700">Street address</span>
-            <input className={inputClass} value={form.address} onChange={setField('address')} placeholder="123 Main St, Suite 100" />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-gray-700">City</span>
-            <input className={inputClass} value={form.city} onChange={setField('city')} />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-gray-700">State</span>
-            <input className={inputClass} value={form.state} onChange={setField('state')} placeholder="TX" />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-gray-700">Phone</span>
-            <input className={inputClass} value={form.phone} onChange={setField('phone')} />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-gray-700">Fax</span>
-            <input className={inputClass} value={form.fax} onChange={setField('fax')} />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-gray-700">Email</span>
-            <input
-              type="email"
-              className={readOnlyInputClass}
-              value={form.email}
-              readOnly
-              disabled
-              tabIndex={-1}
-            />
-            <p className="mt-1 text-xs text-gray-400">Agency email cannot be changed here.</p>
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-gray-700">Username</span>
-            <input
-              className={usernameError ? `${inputClass} border-red-400` : inputClass}
-              value={form.userId}
-              onChange={setField('userId')}
-              autoComplete="username"
-              placeholder="Choose a unique username"
-            />
-            {checkingUsername && (
-              <p className="mt-1 text-xs text-gray-400">Checking availability…</p>
-            )}
-            {!checkingUsername && usernameAvailable === true && !usernameError && (
-              <p className="mt-1 flex items-center gap-1 text-xs text-success">
-                <CheckCircle2 size={12} />
-                Username is available
-              </p>
-            )}
-            {!checkingUsername && usernameAvailable === false && (
-              <p className="mt-1 flex items-center gap-1 text-xs text-red-600">
-                <XCircle size={12} />
-                {usernameTakenMessage(usernameError)}
-              </p>
-            )}
-            {usernameError && usernameAvailable !== false ? (
-              <p className="mt-1 text-xs text-red-600">{usernameError}</p>
-            ) : null}
-            {!checkingUsername && !usernameError && usernameAvailable !== true && usernameAvailable !== false ? (
-              <p className="mt-1 text-xs text-gray-400">
-                Sign in with email or this username.
-              </p>
-            ) : null}
-          </label>
-          <label className="block sm:col-span-2">
-            <span className="mb-1.5 block text-sm font-medium text-gray-700">Website</span>
-            <input className={inputClass} value={form.website} onChange={setField('website')} placeholder="www.youragency.com" />
-          </label>
-        </div>
-
-        <div className="flex justify-end border-t border-gray-100 pt-4">
+        {tab === 'profile' ? (
           <SubmitButton
             type="submit"
+            form="agency-settings-form"
             loading={saving || checkingUsername}
             icon={Save}
-            className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-primary-hover"
+            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover"
           >
             Save settings
           </SubmitButton>
-        </div>
-      </form>
-
-      <div className="mt-6">
-        <TwoFactorSetupCard />
+        ) : null}
       </div>
+
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-px">
+        {TABS.map(({ id, label, icon: Icon }) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-semibold transition ${
+                active
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Icon size={15} />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === 'profile' ? (
+        <form id="agency-settings-form" onSubmit={handleSave} className="space-y-5">
+          <div className="grid gap-5 xl:grid-cols-[280px_minmax(0,1fr)]">
+            <aside className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Agency</p>
+              <p className="mt-1 truncate text-lg font-bold text-slate-900">{agencyName}</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                Logo appears on assessment headers and PDF footers.
+              </p>
+              <div className="mt-5">
+                <AssessorPhotoUpload
+                  label="Logo"
+                  shape="square"
+                  layout="stack"
+                  uploadLabel={form.logo ? 'Change logo' : 'Upload logo'}
+                  hint="PNG or JPG works best."
+                  value={form.logo}
+                  onChange={(logo) => setForm((prev) => ({ ...prev, logo }))}
+                />
+              </div>
+            </aside>
+
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="mb-4">
+                <h2 className="text-sm font-semibold text-slate-900">Contact & login</h2>
+                <p className="mt-0.5 text-xs text-slate-500">Used on forms and for your owner sign-in.</p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block sm:col-span-2">
+                  <span className={labelClass}>Street address</span>
+                  <AddressAutocomplete
+                    className={inputClass}
+                    value={form.address}
+                    hint={false}
+                    placeholder="123 Main St, Suite 100"
+                    onChange={(value) => setForm((prev) => ({ ...prev, address: value }))}
+                    onPlaceSelect={(place) => {
+                      setForm((prev) => ({
+                        ...prev,
+                        address: place.streetAddress || place.formattedAddress || prev.address,
+                        city: place.city || prev.city,
+                        state: place.state || prev.state,
+                      }));
+                    }}
+                  />
+                </label>
+
+                <label className="block">
+                  <span className={labelClass}>City</span>
+                  <input className={inputClass} value={form.city} onChange={setField('city')} />
+                </label>
+                <label className="block">
+                  <span className={labelClass}>State</span>
+                  <input className={inputClass} value={form.state} onChange={setField('state')} placeholder="TX" />
+                </label>
+
+                <label className="block">
+                  <span className={labelClass}>Phone</span>
+                  <input className={inputClass} value={form.phone} onChange={setField('phone')} />
+                </label>
+                <label className="block">
+                  <span className={labelClass}>Fax</span>
+                  <input className={inputClass} value={form.fax} onChange={setField('fax')} />
+                </label>
+
+                <label className="block">
+                  <span className={labelClass}>Website</span>
+                  <input
+                    className={inputClass}
+                    value={form.website}
+                    onChange={setField('website')}
+                    placeholder="www.youragency.com"
+                  />
+                </label>
+                <label className="block">
+                  <span className={labelClass}>Email</span>
+                  <input
+                    type="email"
+                    className={readOnlyInputClass}
+                    value={form.email}
+                    readOnly
+                    disabled
+                    tabIndex={-1}
+                  />
+                </label>
+
+                <label className="block sm:col-span-2">
+                  <span className={labelClass}>Username</span>
+                  <input
+                    className={usernameError ? `${inputClass} border-red-400` : inputClass}
+                    value={form.userId}
+                    onChange={setField('userId')}
+                    autoComplete="username"
+                    placeholder="Choose a unique username"
+                  />
+                  {checkingUsername && (
+                    <p className="mt-1 text-xs text-slate-400">Checking availability…</p>
+                  )}
+                  {!checkingUsername && usernameAvailable === true && !usernameError && (
+                    <p className="mt-1 flex items-center gap-1 text-xs text-emerald-600">
+                      <CheckCircle2 size={12} />
+                      Username is available
+                    </p>
+                  )}
+                  {!checkingUsername && usernameAvailable === false && (
+                    <p className="mt-1 flex items-center gap-1 text-xs text-red-600">
+                      <XCircle size={12} />
+                      {usernameTakenMessage(usernameError)}
+                    </p>
+                  )}
+                  {usernameError && usernameAvailable !== false ? (
+                    <p className="mt-1 text-xs text-red-600">{usernameError}</p>
+                  ) : null}
+                  {!checkingUsername && !usernameError && usernameAvailable !== true && usernameAvailable !== false ? (
+                    <p className="mt-1 text-xs text-slate-400">
+                      Sign in with email or this username.
+                    </p>
+                  ) : null}
+                </label>
+              </div>
+            </section>
+          </div>
+        </form>
+      ) : null}
+
+      {tab === 'payouts' ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <AgencyStripeConnectCard bare />
+        </section>
+      ) : null}
+
+      {tab === 'security' ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <TwoFactorSetupCard bare />
+        </section>
+      ) : null}
     </div>
   );
 }

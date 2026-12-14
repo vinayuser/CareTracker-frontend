@@ -168,6 +168,7 @@ export const ROUTES = {
   AGENCY_LMS_COURSES: '/agency/lms/courses',
   AGENCY_LMS_BUILDER: '/agency/lms/courses/new',
   AGENCY_LMS_BRANDING: '/agency/lms/branding',
+  AGENCY_LMS_PAYMENTS: '/agency/lms/payments',
   AGENCY_LMS_COURSE_EDIT: '/agency/lms/courses/:id/edit',
   AGENCY_LMS_COURSE_LESSONS: '/agency/lms/courses/:id/lessons',
   AGENCY_LMS_COURSE_ENROLLMENTS: '/agency/lms/courses/:id/enrollments',

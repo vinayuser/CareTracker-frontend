@@ -16,6 +16,8 @@ import { RELATIONSHIPS } from '../../../utils/leadForm';
 import { clientFieldMaxLength } from '../../../utils/clientFormValidation';
 import AssessorPhotoUpload from '../../ui/AssessorPhotoUpload';
 import DigitalSignaturePad from '../../ui/DigitalSignaturePad';
+import AddressAutocomplete from '../../maps/AddressAutocomplete';
+import AddressGeofenceMap from '../../maps/AddressGeofenceMap';
 
 export const inputClass =
   'w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/10';
@@ -253,7 +255,21 @@ export function ClientIntakeStepOne({ form, onChange, errors = {} }) {
             <TextInput field="email" form={form} onChange={onChange} errors={errors} type="email" />
           </Field>
           <Field label="Street Address" className="sm:col-span-2" error={errors.streetAddress}>
-            <TextInput field="streetAddress" form={form} onChange={onChange} errors={errors} />
+            <AddressAutocomplete
+              value={form.streetAddress || ''}
+              className={fieldClass(errors.streetAddress)}
+              placeholder="Start typing the client home address…"
+              onChange={(value) => onChange('streetAddress', value)}
+              onPlaceSelect={(place) => {
+                onChange('streetAddress', place.streetAddress || place.formattedAddress || '');
+                if (place.city) onChange('city', place.city);
+                if (place.state) onChange('state', place.state);
+                if (place.zipCode) onChange('zipCode', place.zipCode);
+                if (place.country) onChange('country', place.country);
+                if (place.lat != null) onChange('homeLat', place.lat);
+                if (place.lng != null) onChange('homeLng', place.lng);
+              }}
+            />
           </Field>
           <Field label="Apt / Suite" error={errors.aptSuite}>
             <TextInput field="aptSuite" form={form} onChange={onChange} errors={errors} />
@@ -267,6 +283,52 @@ export function ClientIntakeStepOne({ form, onChange, errors = {} }) {
           <Field label="Zip Code" error={errors.zipCode}>
             <TextInput field="zipCode" form={form} onChange={onChange} errors={errors} inputMode="numeric" placeholder="78701" />
           </Field>
+          <div className="sm:col-span-2 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-slate-800">Home geofence</p>
+                <p className="text-xs text-slate-500">
+                  Used for caregiver EVV check-in. Leave blank to use the agency EVV default radius.
+                </p>
+              </div>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-slate-600">Radius (meters)</span>
+                <input
+                  type="number"
+                  min={50}
+                  max={5000}
+                  step={10}
+                  value={form.geofenceRadiusMeters ?? ''}
+                  placeholder="Agency default"
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === '') {
+                      onChange('geofenceRadiusMeters', null);
+                      return;
+                    }
+                    onChange('geofenceRadiusMeters', Math.max(50, Number(raw) || 50));
+                  }}
+                  className={`${inputClass} w-40`}
+                />
+              </label>
+            </div>
+            <AddressGeofenceMap
+              lat={form.homeLat}
+              lng={form.homeLng}
+              radiusMeters={form.geofenceRadiusMeters ?? 500}
+              onLocationChange={({ lat, lng }) => {
+                onChange('homeLat', lat);
+                onChange('homeLng', lng);
+              }}
+            />
+            {form.homeLat != null && form.homeLng != null ? (
+              <p className="text-[11px] text-slate-500">
+                Pin: {Number(form.homeLat).toFixed(5)}, {Number(form.homeLng).toFixed(5)}
+              </p>
+            ) : (
+              <p className="text-[11px] text-amber-700">Select an address to set the geofence center.</p>
+            )}
+          </div>
           <Field label="Phone (Home)" error={errors.phoneHome}>
             <TextInput field="phoneHome" form={form} onChange={onChange} errors={errors} type="tel" placeholder="(555) 123-4567" />
           </Field>
@@ -448,7 +510,19 @@ export function ClientIntakeStepTwo({ form, onChange, errors = {} }) {
         <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">Billing address (if different)</p>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Address" className="sm:col-span-2" error={errors.billingStreetAddress}>
-            <TextInput field="billingStreetAddress" form={form} onChange={onChange} errors={errors} />
+            <AddressAutocomplete
+              value={form.billingStreetAddress || ''}
+              className={fieldClass(errors.billingStreetAddress)}
+              placeholder="Start typing billing address…"
+              hint={false}
+              onChange={(value) => onChange('billingStreetAddress', value)}
+              onPlaceSelect={(place) => {
+                onChange('billingStreetAddress', place.streetAddress || place.formattedAddress || '');
+                if (place.city) onChange('billingCity', place.city);
+                if (place.state) onChange('billingState', place.state);
+                if (place.zipCode) onChange('billingZip', place.zipCode);
+              }}
+            />
           </Field>
           <Field label="City" error={errors.billingCity}>
             <TextInput field="billingCity" form={form} onChange={onChange} errors={errors} />

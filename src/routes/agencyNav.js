@@ -111,6 +111,7 @@ export const AGENCY_NAV_GROUPS = [
           { key: 'AGENCY_LMS_COURSES', label: 'Courses' },
           { key: 'AGENCY_LMS_BUILDER', label: 'AI Course Builder' },
           { key: 'AGENCY_LMS_BRANDING', label: 'Certificate branding' },
+          { key: 'AGENCY_LMS_PAYMENTS', label: 'LMS Payments' },
         ],
       },
     ],

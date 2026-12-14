@@ -107,6 +107,7 @@ import LmsCourseBuilder from './pages/agency/lms/LmsCourseBuilder';
 import LmsLessonEditor from './pages/agency/lms/LmsLessonEditor';
 import LmsCourseEnrollments from './pages/agency/lms/LmsCourseEnrollments';
 import LmsBranding from './pages/agency/lms/LmsBranding';
+import LmsPayments from './pages/agency/lms/LmsPayments';
 import LmsMyCourses from './pages/caregiver/lms/LmsMyCourses';
 import LmsCourseView from './pages/caregiver/lms/LmsCourseView';
 import LmsCoursePlayer from './pages/caregiver/lms/LmsCoursePlayer';
@@ -372,6 +373,7 @@ export default function App() {
               <Route path={ROUTES.AGENCY_LMS_COURSES} element={<LmsCourses />} />
               <Route path={ROUTES.AGENCY_LMS_BUILDER} element={<LmsCourseBuilder />} />
               <Route path={ROUTES.AGENCY_LMS_BRANDING} element={<LmsBranding />} />
+              <Route path={ROUTES.AGENCY_LMS_PAYMENTS} element={<LmsPayments />} />
               <Route path={ROUTES.AGENCY_LMS_COURSE_EDIT} element={<LmsLessonEditor />} />
               <Route path={ROUTES.AGENCY_LMS_COURSE_LESSONS} element={<LmsLessonEditor />} />
               <Route path={ROUTES.AGENCY_LMS_COURSE_ENROLLMENTS} element={<LmsCourseEnrollments />} />

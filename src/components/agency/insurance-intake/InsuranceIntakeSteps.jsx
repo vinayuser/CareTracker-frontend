@@ -10,6 +10,7 @@ import {
   formatPhoneInput, hasUploadedDocument, todayDateInputValue,
 } from '../../../utils/insuranceIntakeForm';
 import { validateImageUpload, MAX_IMAGE_UPLOAD_LABEL } from '../../../utils/imageUploadValidation';
+import AddressAutocomplete from '../../maps/AddressAutocomplete';
 
 const inputClass = 'w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
 const readOnlyClass = `${inputClass} cursor-not-allowed bg-gray-50 text-gray-700`;
@@ -196,12 +197,26 @@ export function InsuranceIntakeStepOne({
               />
             </div>
             <Field label="Address" required={!locked} error={errors.address}>
-              <input
-                value={ci.address}
-                onChange={set('clientInfo', 'address')}
-                readOnly={locked}
-                className={`${clientInputClass}${errorClass('address')}`}
-              />
+              {locked ? (
+                <input
+                  value={ci.address}
+                  readOnly
+                  className={`${clientInputClass}${errorClass('address')}`}
+                />
+              ) : (
+                <AddressAutocomplete
+                  value={ci.address || ''}
+                  className={`${clientInputClass}${errorClass('address')}`}
+                  hint={false}
+                  onChange={(value) => onFormDataChange('clientInfo', { address: value })}
+                  onPlaceSelect={(place) => onFormDataChange('clientInfo', {
+                    address: place.streetAddress || place.formattedAddress || '',
+                    city: place.city || ci.city,
+                    state: place.state || ci.state,
+                    zip: place.zipCode || ci.zip,
+                  })}
+                />
+              )}
             </Field>
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label="City" required={!locked} error={errors.city}>

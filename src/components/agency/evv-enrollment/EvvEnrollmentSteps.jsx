@@ -2,6 +2,7 @@ import DigitalSignaturePad from '../../ui/DigitalSignaturePad';
 import {
   EVV_METHODS, GENDERS, PHONE_TYPES, RELATIONSHIPS, SMARTPHONE_TYPES, toggleArrayValue,
 } from '../../../utils/evvEnrollmentForm';
+import AddressAutocomplete from '../../maps/AddressAutocomplete';
 
 const inputOk = 'w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
 const inputErr = 'w-full rounded-xl border border-red-400 bg-white px-3 py-2.5 text-sm outline-none focus:border-red-500 focus:ring-2 focus:ring-red-200';
@@ -143,7 +144,24 @@ export function EvvEnrollmentStepOne({
           <div className="sm:col-span-2">
             <Chips label="Gender" options={GENDERS} values={d.clientInfo.gender} single onToggle={(v) => patch('clientInfo', 'gender', v)} readOnly={clientLocked} />
           </div>
-          <InputOrRead label="Address" value={d.clientInfo.address} onChange={(v) => patch('clientInfo', 'address', v)} readOnly={clientLocked} className="sm:col-span-2" />
+          {clientLocked ? (
+            <InputOrRead label="Address" value={d.clientInfo.address} onChange={(v) => patch('clientInfo', 'address', v)} readOnly className="sm:col-span-2" />
+          ) : (
+            <Field label="Address" className="sm:col-span-2">
+              <AddressAutocomplete
+                value={d.clientInfo.address || ''}
+                className={inputOk}
+                hint={false}
+                onChange={(v) => patch('clientInfo', 'address', v)}
+                onPlaceSelect={(place) => onFormDataChange('clientInfo', {
+                  address: place.streetAddress || place.formattedAddress || '',
+                  city: place.city || d.clientInfo.city,
+                  state: place.state || d.clientInfo.state,
+                  zip: place.zipCode || d.clientInfo.zip,
+                })}
+              />
+            </Field>
+          )}
           <InputOrRead label="Apt / Suite" value={d.clientInfo.aptSuite} onChange={(v) => patch('clientInfo', 'aptSuite', v)} readOnly={clientLocked} />
           <InputOrRead label="City" value={d.clientInfo.city} onChange={(v) => patch('clientInfo', 'city', v)} readOnly={clientLocked} />
           <InputOrRead label="State" value={d.clientInfo.state} onChange={(v) => patch('clientInfo', 'state', v)} readOnly={clientLocked} error={err(errors, 'clientInfo.state')} />
@@ -167,7 +185,24 @@ export function EvvEnrollmentStepOne({
           {d.caregiverInfo.relationship === 'Other' && (
             <InputOrRead label="Other Relationship" value={d.caregiverInfo.relationshipOther} onChange={(v) => patch('caregiverInfo', 'relationshipOther', v)} readOnly={readOnly} className="sm:col-span-2" required error={err(errors, 'caregiverInfo.relationshipOther')} />
           )}
-          <InputOrRead label="Address" value={d.caregiverInfo.address} onChange={(v) => patch('caregiverInfo', 'address', v)} readOnly={readOnly} className="sm:col-span-2" />
+          {readOnly ? (
+            <InputOrRead label="Address" value={d.caregiverInfo.address} onChange={(v) => patch('caregiverInfo', 'address', v)} readOnly className="sm:col-span-2" />
+          ) : (
+            <Field label="Address" className="sm:col-span-2">
+              <AddressAutocomplete
+                value={d.caregiverInfo.address || ''}
+                className={inputOk}
+                hint={false}
+                onChange={(v) => patch('caregiverInfo', 'address', v)}
+                onPlaceSelect={(place) => onFormDataChange('caregiverInfo', {
+                  address: place.streetAddress || place.formattedAddress || '',
+                  city: place.city || d.caregiverInfo.city,
+                  state: place.state || d.caregiverInfo.state,
+                  zip: place.zipCode || d.caregiverInfo.zip,
+                })}
+              />
+            </Field>
+          )}
           <InputOrRead label="City" value={d.caregiverInfo.city} onChange={(v) => patch('caregiverInfo', 'city', v)} readOnly={readOnly} />
           <InputOrRead label="State" value={d.caregiverInfo.state} onChange={(v) => patch('caregiverInfo', 'state', v)} readOnly={readOnly} />
           <InputOrRead label="Zip Code" value={d.caregiverInfo.zip} onChange={(v) => patch('caregiverInfo', 'zip', v)} readOnly={readOnly} error={err(errors, 'caregiverInfo.zip')} />

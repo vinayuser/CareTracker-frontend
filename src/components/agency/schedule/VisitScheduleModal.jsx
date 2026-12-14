@@ -11,6 +11,7 @@ import {
 } from '../../../redux/slices/visitSchedulesSlice';
 import { detectBrowserTimezone, DEFAULT_TIMEZONE, FALLBACK_TIMEZONES } from '../../../utils/visitTimezone';
 import SubmitButton from '../../ui/SubmitButton';
+import AddressAutocomplete from '../../maps/AddressAutocomplete';
 import useSubmitLock from '../../../hooks/useSubmitLock';
 
 const inputClass = 'w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/15';
@@ -58,6 +59,8 @@ function buildCardFromNeed(need, clientAddress, timezone) {
     effective_to: '',
     notes: '',
     address: clientAddress || '',
+    address_lat: null,
+    address_lng: null,
   };
 }
 
@@ -215,10 +218,17 @@ function CaregiverScheduleCard({
 
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <Field label="Visit address">
-            <input
+            <AddressAutocomplete
               className={inputClass}
               value={card.address}
-              onChange={(e) => onChange(index, { address: e.target.value })}
+              hint={false}
+              placeholder="Start typing visit address…"
+              onChange={(value) => onChange(index, { address: value })}
+              onPlaceSelect={(place) => onChange(index, {
+                address: place.formattedAddress || place.streetAddress || '',
+                address_lat: place.lat,
+                address_lng: place.lng,
+              })}
             />
           </Field>
           <Field label="Notes">
@@ -300,6 +310,8 @@ export default function VisitScheduleModal({ open, onClose, schedule, onSaved })
         effective_to: schedule.effectiveTo || '',
         notes: schedule.notes || '',
         address: schedule.address || '',
+        address_lat: schedule.addressLat ?? null,
+        address_lng: schedule.addressLng ?? null,
         status: schedule.status || 'Active',
       });
       setClientId('');
@@ -435,6 +447,8 @@ export default function VisitScheduleModal({ open, onClose, schedule, onSaved })
             effective_to: card.effective_to || '',
             notes: card.notes,
             address: card.address,
+            address_lat: card.address_lat,
+            address_lng: card.address_lng,
             status: 'Active',
           })).unwrap();
           created += Number(result?.created_count || result?.schedules?.length || 1);
@@ -468,6 +482,8 @@ export default function VisitScheduleModal({ open, onClose, schedule, onSaved })
             effective_to: editForm.effective_to || '',
             notes: editForm.notes,
             address: editForm.address,
+            address_lat: editForm.address_lat,
+            address_lng: editForm.address_lng,
             status: editForm.status,
           },
         })).unwrap();

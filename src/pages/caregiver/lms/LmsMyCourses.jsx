@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Award,
   BookOpen,
@@ -359,7 +359,11 @@ function CourseCard({
 export default function LmsMyCourses() {
   const user = useSelector((state) => state.auth.user);
   const navigate = useNavigate();
-  const [tab, setTab] = useState('browse');
+  const [searchParams] = useSearchParams();
+  const initialTab = ['browse', 'learning', 'completed', 'certificates'].includes(searchParams.get('tab'))
+    ? searchParams.get('tab')
+    : 'browse';
+  const [tab, setTab] = useState(initialTab);
   const [loading, setLoading] = useState(true);
   const [catalog, setCatalog] = useState([]);
   const [myCourses, setMyCourses] = useState([]);

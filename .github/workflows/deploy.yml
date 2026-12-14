@@ -23,6 +23,7 @@ jobs:
           DEPLOY_BRANCH: ${{ inputs.branch }}
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
           VITE_STRIPE_PUBLISHABLE_KEY: ${{ secrets.VITE_STRIPE_PUBLISHABLE_KEY }}
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USERNAME }}
@@ -30,7 +31,7 @@ jobs:
           port: 22
           script_stop: true
           command_timeout: 40m
-          envs: DEPLOY_BRANCH,VITE_API_BASE_URL,VITE_STRIPE_PUBLISHABLE_KEY
+          envs: DEPLOY_BRANCH,VITE_API_BASE_URL,VITE_STRIPE_PUBLISHABLE_KEY,VITE_GOOGLE_MAPS_API_KEY
           script: |
             set -e
             BRANCH="${DEPLOY_BRANCH:-main}"
@@ -41,7 +42,7 @@ jobs:
             git clean -fd
             git checkout -B "${BRANCH}" "origin/${BRANCH}"
             git reset --hard "origin/${BRANCH}"
-            node -e 'const fs=require("fs");const p=".env";const k="VITE_STRIPE_PUBLISHABLE_KEY";const v=String(process.env.VITE_STRIPE_PUBLISHABLE_KEY||"").trim();if(!v){console.log(k+" secret is empty");process.exit(0);}const text=fs.existsSync(p)?fs.readFileSync(p,"utf8"):"";const lines=text.split(/\r?\n/);let f=false;const out=lines.map((l)=>{if(l.startsWith(k+"=")){f=true;return k+"="+v;}return l;});if(!f){if(out.length&&out[out.length-1]!=="")out.push("");out.push(k+"="+v);}fs.writeFileSync(p,out.join("\n").replace(/\n+$/,"\n"));console.log(k+" synced into frontend .env");'
+            node -e 'const fs=require("fs");const p=".env";const upsert=(k,v)=>{v=String(v||"").trim();if(!v){console.log(k+" secret is empty");return;}const text=fs.existsSync(p)?fs.readFileSync(p,"utf8"):"";const lines=text.split(/\r?\n/);let f=false;const out=lines.map((l)=>{if(l.startsWith(k+"=")){f=true;return k+"="+v;}return l;});if(!f){if(out.length&&out[out.length-1]!=="")out.push("");out.push(k+"="+v);}fs.writeFileSync(p,out.join("\n").replace(/\n+$/,"\n"));console.log(k+" synced into frontend .env");};upsert("VITE_STRIPE_PUBLISHABLE_KEY",process.env.VITE_STRIPE_PUBLISHABLE_KEY);upsert("VITE_GOOGLE_MAPS_API_KEY",process.env.VITE_GOOGLE_MAPS_API_KEY);'
             # Stop either legacy compose name or Actions image name
             docker stop caretracker-frontend caretracker-admin || true
             docker rm caretracker-frontend caretracker-admin || true
@@ -50,6 +51,7 @@ jobs:
             docker build --no-cache \
               --build-arg "VITE_API_BASE_URL=${VITE_API_BASE_URL:-}" \
               --build-arg "VITE_STRIPE_PUBLISHABLE_KEY=${VITE_STRIPE_PUBLISHABLE_KEY:-}" \
+              --build-arg "VITE_GOOGLE_MAPS_API_KEY=${VITE_GOOGLE_MAPS_API_KEY:-}" \
               -t caretracker-frontend .
             docker run -d \
               --name caretracker-frontend \

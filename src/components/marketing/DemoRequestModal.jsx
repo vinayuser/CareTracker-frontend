@@ -8,6 +8,7 @@ import {
   isValidEmail,
   isValidUsPhone,
 } from '../../utils/agencyInformationValidation';
+import AddressAutocomplete from '../maps/AddressAutocomplete';
 
 const COUNTRIES = [
   { id: 'US', flag: '🇺🇸', dial: '+1' },
@@ -340,17 +341,17 @@ export default function DemoRequestModal({ open, onClose }) {
 
             <label className="mt-4 block">
               <Label required>Address</Label>
-              <textarea
-                rows={2}
+              <AddressAutocomplete
+                value={form.address}
+                hint={false}
                 className={`h-[64px] w-full resize-y rounded-xl bg-white px-4 py-3 text-[13px] leading-5 text-[#334155] placeholder:text-[#94a3b8] outline-none transition ${
                   errors.address
                     ? 'border border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-200'
                     : 'border border-[#e2e8f0] focus:border-[#2563eb]'
                 }`}
-                value={form.address}
-                onChange={(e) => setField('address', e.target.value)}
+                onChange={(value) => setField('address', value)}
+                onPlaceSelect={(place) => setField('address', place.formattedAddress || place.streetAddress || '')}
                 placeholder="Street address, city, state, ZIP code"
-                autoComplete="street-address"
               />
               <ErrorText>{errors.address}</ErrorText>
             </label>

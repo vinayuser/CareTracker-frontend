@@ -16,6 +16,7 @@ import {
   buildEmptyLeadFormData,
 } from '../../../utils/leadForm';
 import { formatLeadPhone, formatLeadZipInput, maxDobForMinAge } from '../../../utils/leadFormValidation';
+import AddressAutocomplete from '../../maps/AddressAutocomplete';
 
 function todayDateKey() {
   const now = new Date();
@@ -377,7 +378,19 @@ export default function LeadFormSections({
             />
           </Field>
           <Field label="Address" className="sm:col-span-2">
-            <IconInput icon={MapPin} value={family.address} onChange={(e) => patch('familyRep', 'address', e.target.value)} placeholder="2458 Willow Road, San Jose, CA 95124" />
+            <AddressAutocomplete
+              showIcon
+              hint={false}
+              className={inputClass}
+              value={family.address || ''}
+              placeholder="2458 Willow Road, San Jose, CA 95124"
+              onChange={(value) => patch('familyRep', 'address', value)}
+              onPlaceSelect={(place) => patch(
+                'familyRep',
+                'address',
+                place.formattedAddress || place.streetAddress || '',
+              )}
+            />
           </Field>
           <label className="flex items-center gap-2 text-sm text-slate-600 sm:col-span-2">
             <input

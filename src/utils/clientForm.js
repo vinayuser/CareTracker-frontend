@@ -18,6 +18,10 @@ export const EMPTY_CLIENT_FORM = {
   state: '',
   zipCode: '',
   country: 'United States',
+  homeLat: null,
+  homeLng: null,
+  /** null = use agency EVV geofence radius */
+  geofenceRadiusMeters: null,
   phone: '',
   phoneHome: '',
   email: '',

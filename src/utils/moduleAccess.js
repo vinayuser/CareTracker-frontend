@@ -40,6 +40,7 @@ const PATH_MODULE_PREFIXES = [
   { prefix: '/agency/reports', key: 'AGENCY_REPORTS' },
   { prefix: '/agency/time-card', key: 'AGENCY_TIME_CARD' },
   { prefix: '/agency/lms/courses/new', key: 'AGENCY_LMS_BUILDER' },
+  { prefix: '/agency/lms/payments', key: 'AGENCY_LMS_PAYMENTS' },
   { prefix: '/agency/lms', key: 'AGENCY_LMS_COURSES' },
   { prefix: '/agency/profile', key: null },
   { prefix: '/agency/settings', key: 'AGENCY_SETTINGS' },
