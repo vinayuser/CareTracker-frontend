@@ -5,7 +5,9 @@ import {
   ArrowRight,
   Award,
   CheckCircle2,
+  ChevronDown,
   Circle,
+  List,
   Loader2,
   Lock,
   Play,
@@ -43,6 +45,7 @@ export default function LmsCoursePlayer() {
   const [navigating, setNavigating] = useState(false);
   const [watchedTick, setWatchedTick] = useState(0);
   const [contentReadIds, setContentReadIds] = useState(() => new Set());
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const completingLessonRef = useRef('');
 
   const pickLessonIndex = (courseData, enrollmentData, preferred = 0) => {
@@ -270,11 +273,11 @@ export default function LmsCoursePlayer() {
   };
 
   const ensureLessonCompleted = async (row, { quiet = false } = {}) => {
-    if (!row) return false;
+    if (!row) return { ok: false, data: null };
     const lessonKey = String(row.id || row._id || '');
-    if (completedSet.has(lessonKey)) return true;
-    if (!isLessonMaterialDone(row)) return false;
-    if (completingLessonRef.current === lessonKey) return false;
+    if (completedSet.has(lessonKey)) return { ok: true, data: payload };
+    if (!isLessonMaterialDone(row)) return { ok: false, data: null };
+    if (completingLessonRef.current === lessonKey) return { ok: false, data: null };
     completingLessonRef.current = lessonKey;
     try {
       if (lessonRequiresVideo(row)) {
@@ -287,26 +290,28 @@ export default function LmsCoursePlayer() {
             durationSeconds: Number(serverRow.durationSeconds) || 0,
           },
         );
-        setPayload(response.data?.data);
-        const done = (response.data?.data?.enrollment?.completedLessonIds || [])
+        const data = response.data?.data;
+        setPayload(data);
+        const done = (data?.enrollment?.completedLessonIds || [])
           .some((rowId) => String(rowId) === lessonKey);
         if (done) markVideoWatched(id, lessonKey);
         if (!quiet && done) {
           toast.success('Lesson completed — next step unlocked');
         }
-        return done;
+        return { ok: done, data };
       }
 
       const response = await axiosInstance.post(
         API_ROUTES.CAREGIVER.LMS.COMPLETE_LESSON(id, lessonKey),
       );
-      setPayload(response.data?.data);
-      const done = (response.data?.data?.enrollment?.completedLessonIds || [])
+      const data = response.data?.data;
+      setPayload(data);
+      const done = (data?.enrollment?.completedLessonIds || [])
         .some((rowId) => String(rowId) === lessonKey);
       if (!quiet && done) {
         toast.success('Lesson completed — next step unlocked');
       }
-      return done;
+      return { ok: done, data };
     } finally {
       if (completingLessonRef.current === lessonKey) {
         completingLessonRef.current = '';
@@ -409,8 +414,8 @@ export default function LmsCoursePlayer() {
       if (assessment) {
         const gate = gateLessonForAssessment(assessment);
         if (gate && !completedSet.has(String(gate.id || gate._id))) {
-          const ok = await ensureLessonCompleted(gate);
-          if (!ok) {
+          const result = await ensureLessonCompleted(gate);
+          if (!result.ok) {
             toast.info(
               lessonRequiresVideo(gate)
                 ? 'Watch the full lesson video, then continue to unlock this assessment'
@@ -484,44 +489,58 @@ export default function LmsCoursePlayer() {
     }
 
     const nextIndex = lessonIndex + 1;
-    const nextLesson = lessons[nextIndex];
+    const lessonKey = String(lesson.id || lesson._id || '');
 
     setNavigating(true);
     try {
       let data = payload;
-      // Mark current lesson complete when moving forward.
-      if (!completedSet.has(String(lesson.id || lesson._id))) {
-        const response = await axiosInstance.post(
-          API_ROUTES.CAREGIVER.LMS.COMPLETE_LESSON(id, lesson.id || lesson._id),
-        );
-        data = response.data?.data;
-        setPayload(data);
+      // Mark current lesson complete when moving forward / finishing.
+      if (lessonKey && !completedSet.has(lessonKey)) {
+        const result = await ensureLessonCompleted(lesson, { quiet: true });
+        if (result.ok) {
+          data = result.data || payload;
+        } else {
+          // Retry direct complete for reading lessons if ensure raced.
+          const response = await axiosInstance.post(
+            API_ROUTES.CAREGIVER.LMS.COMPLETE_LESSON(id, lessonKey),
+          );
+          data = response.data?.data;
+          setPayload(data);
+          const done = (data?.enrollment?.completedLessonIds || [])
+            .some((rowId) => String(rowId) === lessonKey);
+          if (!done) {
+            toast.error('Unable to finish this lesson yet. Try again.');
+            return;
+          }
+        }
       }
 
+      const enrollmentNow = data?.enrollment || payload?.enrollment || enrollment;
+      const courseNow = data?.course || payload?.course || course;
       const pendingId = data?.pendingAssessmentId
-        || data?.enrollment?.pendingAssessmentId
+        || enrollmentNow?.pendingAssessmentId
         || '';
       if (pendingId) {
         openAssessment(pendingId);
         return;
       }
 
-      const refreshedLessons = data?.course?.lessons || lessons;
+      const refreshedLessons = courseNow?.lessons || lessons;
       const refreshedNext = refreshedLessons[nextIndex];
       if (refreshedNext?.locked) {
-        if (data?.enrollment?.needsPayment || enrollment?.needsPayment) {
+        if (enrollmentNow?.needsPayment || enrollment?.needsPayment) {
           setShowPayModal(true);
         } else {
           toast.info('Pass the assessment to unlock the next lesson');
-          if (data?.enrollment?.pendingAssessmentId) {
-            openAssessment(data.enrollment.pendingAssessmentId);
+          if (enrollmentNow?.pendingAssessmentId) {
+            openAssessment(enrollmentNow.pendingAssessmentId);
           }
         }
         return;
       }
 
       if (nextIndex >= refreshedLessons.length) {
-        toast.success('Course lessons finished');
+        toast.success('Lesson finished');
         return;
       }
 
@@ -694,16 +713,16 @@ export default function LmsCoursePlayer() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="mx-auto w-full min-w-0 max-w-7xl space-y-3 overflow-x-hidden sm:space-y-4">
       <Link to={ROUTES.CAREGIVER_TRAINING} className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-primary">
         <ArrowLeft size={13} /> Back to My Courses
       </Link>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+      <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
+          <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-slate-400">{course.category}</p>
-            <h1 className="text-xl font-bold text-slate-900">{course.title}</h1>
+            <h1 className="text-lg font-bold text-slate-900 sm:text-xl">{course.title}</h1>
             <p className="mt-1 text-xs text-slate-500">
               {course.durationLabel} · {course.lessonCount} lessons
               {' · '}
@@ -735,13 +754,13 @@ export default function LmsCoursePlayer() {
             <div className="h-full rounded-full bg-primary" style={{ width: `${progress}%` }} />
           </div>
         </div>
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <div className="mt-3 -mx-0.5 flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
           {lessons.map((l, i) => (
             <button
               key={l.id || l._id || i}
               type="button"
               onClick={() => openLessonOrPay(i)}
-              className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${
+              className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${
                 i === lessonIndex
                   ? 'bg-primary text-white'
                   : l.locked
@@ -800,10 +819,24 @@ export default function LmsCoursePlayer() {
         ) : null}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[240px_minmax(0,1fr)_280px]">
-        <div className="rounded-xl border border-slate-200 bg-white p-3">
-          <p className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Course outline</p>
-          <div className="mt-1 space-y-1">
+      <div className="grid w-full min-w-0 grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-[240px_minmax(0,1fr)_280px]">
+        {/* Outline — below player on mobile, left column on xl */}
+        <div className="order-2 min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white xl:order-1">
+          <button
+            type="button"
+            onClick={() => setOutlineOpen((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 px-3 py-3 text-left xl:pointer-events-none xl:cursor-default"
+          >
+            <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <List size={14} className="text-slate-400" />
+              Course outline
+            </span>
+            <ChevronDown
+              size={16}
+              className={`text-slate-400 transition xl:hidden ${outlineOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+          <div className={`${outlineOpen ? 'block' : 'hidden'} max-h-[50vh] space-y-1 overflow-auto px-2 pb-3 xl:block xl:max-h-none`}>
             {outlineItems.map((item) => {
               if (item.type === 'assessment') {
                 const assessment = item.assessment;
@@ -821,7 +854,10 @@ export default function LmsCoursePlayer() {
                   <button
                     key={`a-${key}`}
                     type="button"
-                    onClick={() => openAssessment(key)}
+                    onClick={() => {
+                      openAssessment(key);
+                      setOutlineOpen(false);
+                    }}
                     className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left ${
                       active
                         ? 'bg-primary/10 text-primary'
@@ -863,7 +899,10 @@ export default function LmsCoursePlayer() {
                 <button
                   key={key}
                   type="button"
-                  onClick={() => openLessonOrPay(i)}
+                  onClick={() => {
+                    openLessonOrPay(i);
+                    setOutlineOpen(false);
+                  }}
                   className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left ${
                     active ? 'bg-primary/10 text-primary' : locked ? 'opacity-60 hover:bg-amber-50' : 'hover:bg-slate-50'
                   }`}
@@ -886,26 +925,28 @@ export default function LmsCoursePlayer() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="order-1 min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3 sm:p-4 xl:order-2">
           {contentTab !== 'quiz' && lesson ? (
             <>
               {lessonRequiresVideo(lesson) ? (
-                <RestrictedVideoPlayer
-                  url={lesson.videoUrl}
-                  title={lesson.title}
-                  courseId={id}
-                  lessonId={lesson.id || lesson._id}
-                  serverProgress={getServerVideoProgress(lesson.id || lesson._id)}
-                  onWatched={handleLessonVideoWatched}
-                  onProgressSync={handleVideoProgressSync}
-                />
+                <div className="w-full min-w-0 overflow-hidden rounded-xl">
+                  <RestrictedVideoPlayer
+                    url={lesson.videoUrl}
+                    title={lesson.title}
+                    courseId={id}
+                    lessonId={lesson.id || lesson._id}
+                    serverProgress={getServerVideoProgress(lesson.id || lesson._id)}
+                    onWatched={handleLessonVideoWatched}
+                    onProgressSync={handleVideoProgressSync}
+                  />
+                </div>
               ) : null}
-              <h2 className={`${lessonRequiresVideo(lesson) ? 'mt-4' : ''} text-lg font-bold text-slate-900`}>
+              <h2 className={`${lessonRequiresVideo(lesson) ? 'mt-3 sm:mt-4' : ''} break-words text-base font-bold text-slate-900 sm:text-lg`}>
                 Lesson {lessonIndex + 1}: {lesson.title}
               </h2>
               {lesson.description ? (
                 <div
-                  className="prose prose-sm mt-1 max-w-none text-sm text-slate-500 [&_a]:text-primary [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4"
+                  className="prose prose-sm mt-1 max-w-none break-words text-sm text-slate-500 [overflow-wrap:anywhere] [&_a]:break-all [&_a]:text-primary [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4"
                   dangerouslySetInnerHTML={{
                     __html: DOMPurify.sanitize(lesson.description, { USE_PROFILES: { html: true } }),
                   }}
@@ -974,7 +1015,7 @@ export default function LmsCoursePlayer() {
                     />
                   ) : lesson.contentHtml ? (
                     <div
-                      className="prose prose-sm max-w-none text-slate-700"
+                      className="prose prose-sm max-w-none min-w-0 break-words text-slate-700 [overflow-wrap:anywhere] [&_img]:max-w-full"
                       dangerouslySetInnerHTML={{
                         __html: DOMPurify.sanitize(lesson.contentHtml, { USE_PROFILES: { html: true } }),
                       }}
@@ -993,27 +1034,31 @@ export default function LmsCoursePlayer() {
                     );
                     const nextLocked = Boolean(nextLesson?.locked) && Boolean(enrollment?.needsPayment);
                     const needsMaterial = !isLessonMaterialDone(lesson);
+                    const lessonDone = completedSet.has(String(lesson?.id || lesson?._id || ''));
                     const atStart = lessonIndex <= 0 && contentTab !== 'quiz';
                     const atEnd = nextIndex >= lessons.length && !assessmentAfterThis;
                     const continueLabel = lessonRequiresVideo(lesson)
                       ? 'Watch full video to continue'
                       : 'Finish reading to continue';
+                    // Keep Finish lesson clickable until the lesson is actually completed on the server.
+                    const nextDisabled = navigating
+                      || (atEnd && !nextLocked && !needsMaterial && lessonDone && !assessmentAfterThis);
 
                     return (
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+                      <div className="flex flex-col gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                         <button
                           type="button"
                           onClick={goPrevLesson}
                           disabled={atStart || navigating}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
                         >
                           <ArrowLeft size={14} /> Previous
                         </button>
                         <button
                           type="button"
                           onClick={goNextLesson}
-                          disabled={navigating || (atEnd && !nextLocked && !needsMaterial)}
-                          className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:opacity-60 ${
+                          disabled={nextDisabled}
+                          className={`inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:opacity-60 sm:w-auto ${
                             nextLocked || needsMaterial
                               ? 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                               : 'bg-primary text-white hover:bg-primary-hover'
@@ -1028,7 +1073,7 @@ export default function LmsCoursePlayer() {
                               : assessmentAfterThis
                                 ? 'Next: Assessment'
                                 : atEnd
-                                  ? 'Finish lesson'
+                                  ? (lessonDone ? 'Lesson finished' : 'Finish lesson')
                                   : 'Next lesson'}
                         </button>
                       </div>
@@ -1201,24 +1246,24 @@ export default function LmsCoursePlayer() {
           )}
         </div>
 
-        <div className="space-y-4">
+        <div className="order-3 min-w-0 space-y-3 sm:space-y-4 xl:order-3">
           {enrollment?.needsPayment ? (
             <button
               type="button"
               onClick={() => setShowPayModal(true)}
-              className="flex w-full items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left hover:bg-amber-100"
+              className="flex w-full min-w-0 items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left hover:bg-amber-100"
             >
-              <span>
+              <span className="min-w-0">
                 <span className="block text-sm font-bold text-amber-900">Unlock full course</span>
                 <span className="mt-0.5 block text-xs text-amber-800">
                   {course.priceLabel} · click to pay
                 </span>
               </span>
-              <Lock size={16} className="text-amber-700" />
+              <Lock size={16} className="shrink-0 text-amber-700" />
             </button>
           ) : null}
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="hidden min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm xl:block">
             <p className="text-sm font-semibold text-slate-900">Learning resources</p>
             <div className="mt-2 space-y-2">
               {(lesson?.resources || []).length ? lesson.resources.map((r) => (
@@ -1227,7 +1272,7 @@ export default function LmsCoursePlayer() {
                   href={r.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="block rounded-lg border border-slate-100 px-3 py-2 text-xs text-primary hover:bg-primary/5"
+                  className="block break-all rounded-lg border border-slate-100 px-3 py-2 text-xs text-primary hover:bg-primary/5"
                 >
                   {r.name || 'Resource'}
                 </a>

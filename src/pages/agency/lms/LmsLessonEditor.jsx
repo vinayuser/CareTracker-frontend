@@ -3,8 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Archive,
   ArchiveRestore,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Award,
   CheckCircle2,
   ClipboardList,
@@ -83,6 +85,7 @@ export default function LmsLessonEditor() {
   const [assessmentTitleDraft, setAssessmentTitleDraft] = useState('');
   const [assessmentQuestionCount, setAssessmentQuestionCount] = useState(5);
   const [generatingAssessment, setGeneratingAssessment] = useState(false);
+  const [generatingLessonContent, setGeneratingLessonContent] = useState(false);
   const [uploadingCert, setUploadingCert] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState('');
   const [uploadingLessonCover, setUploadingLessonCover] = useState(false);
@@ -93,7 +96,20 @@ export default function LmsLessonEditor() {
   const [coursePreviewOpen, setCoursePreviewOpen] = useState(false);
   const [coursePreviewIndex, setCoursePreviewIndex] = useState(0);
   const [dragLessonIndex, setDragLessonIndex] = useState(null);
-  const [dragOverLessonIndex, setDragOverLessonIndex] = useState(null);
+  /** Insert-before index in the original list (0..length). Stable — list does not reshuffle while dragging. */
+  const [dragInsertBefore, setDragInsertBefore] = useState(null);
+  const [dragGhost, setDragGhost] = useState(null);
+  const [dropFlashKey, setDropFlashKey] = useState('');
+  const dragLessonIndexRef = useRef(null);
+  const dragInsertBeforeRef = useRef(null);
+  const dragMovedRef = useRef(false);
+  const suppressLessonClickRef = useRef(false);
+  const dragOffsetRef = useRef({ x: 16, y: 16 });
+  const dragGhostSizeRef = useRef({ w: 240, h: 56 });
+  const dragGhostElRef = useRef(null);
+  const dragListenersRef = useRef(null);
+  const lessonListRef = useRef(null);
+  const lessonsRef = useRef([]);
   const [resourceLinkName, setResourceLinkName] = useState('');
   const [resourceLinkUrl, setResourceLinkUrl] = useState('');
   /** Draft string so spaces/commas work while typing (array parse only on blur/save). */
@@ -128,6 +144,7 @@ export default function LmsLessonEditor() {
   );
 
   const lessons = course?.lessons || [];
+  lessonsRef.current = lessons;
   const selectedIndex = Math.max(
     0,
     lessons.findIndex((l, i) => lessonKeyOf(l, i) === String(selectedLessonId)),
@@ -250,6 +267,45 @@ export default function LmsLessonEditor() {
     setAssessmentModal(null);
     setTab('lessons');
     toast.success('Assessment added — edit questions, then save');
+  };
+
+  const generateLessonReadingWithAi = async () => {
+    if (!selected || !id) return;
+    const existingWords = htmlWordCount(selected.contentHtml || '');
+    if (existingWords >= MIN_READING_WORDS) {
+      const ok = window.confirm(
+        `This lesson already has ${existingWords} words. Replace reading content with AI-generated text (min ${MIN_READING_WORDS} words)?`,
+      );
+      if (!ok) return;
+    }
+    setGeneratingLessonContent(true);
+    try {
+      commitKeyTopicsDraft();
+      const response = await axiosInstance.post(API_ROUTES.AGENCY.LMS.GENERATE_LESSON_CONTENT(id), {
+        lessonIndex: selectedIndex,
+        lessonOrder: Number.isFinite(Number(selected.order)) ? Number(selected.order) : selectedIndex,
+        title: selected.title,
+        description: selected.description,
+        keyTopics: selected.keyTopics || [],
+        learningObjectives: selected.learningObjectives || [],
+        minWords: MIN_READING_WORDS,
+      });
+      const data = response.data?.data || {};
+      const html = String(data.contentHtml || '').trim();
+      if (!html) throw new Error('No content returned');
+      updateLessonField('contentHtml', html);
+      setContentTab('builder');
+      setBuilderSection('introduction');
+      toast.success(
+        data.generatedWithAi
+          ? `Generated ${data.wordCount || htmlWordCount(html)} words — review and save draft`
+          : `Added ${data.wordCount || htmlWordCount(html)} words of starter reading — review and save draft`,
+      );
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message || 'Failed to generate lesson content');
+    } finally {
+      setGeneratingLessonContent(false);
+    }
   };
 
   const generateAssessmentWithAi = async () => {
@@ -824,6 +880,157 @@ export default function LmsLessonEditor() {
     setSelectedAssessmentIndex(null);
   };
 
+  const detachLessonDragListeners = () => {
+    const listeners = dragListenersRef.current;
+    if (!listeners) return;
+    window.removeEventListener('pointermove', listeners.move);
+    window.removeEventListener('pointerup', listeners.up);
+    window.removeEventListener('pointercancel', listeners.up);
+    window.removeEventListener('blur', listeners.up);
+    window.removeEventListener('keydown', listeners.key);
+    dragListenersRef.current = null;
+  };
+
+  const clearLessonDragState = () => {
+    detachLessonDragListeners();
+    dragLessonIndexRef.current = null;
+    dragInsertBeforeRef.current = null;
+    dragMovedRef.current = false;
+    setDragLessonIndex(null);
+    setDragInsertBefore(null);
+    setDragGhost(null);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
+
+  const resolveInsertBefore = (clientY) => {
+    const root = lessonListRef.current;
+    if (!root) return 0;
+    const nodes = [...root.querySelectorAll('[data-lesson-row]')];
+    if (!nodes.length) return 0;
+    for (let i = 0; i < nodes.length; i += 1) {
+      const rect = nodes[i].getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2) {
+        return Number(nodes[i].getAttribute('data-lesson-index')) || i;
+      }
+    }
+    return nodes.length;
+  };
+
+  const endLessonDrag = () => {
+    if (dragLessonIndexRef.current == null) return;
+    const from = dragLessonIndexRef.current;
+    let insertBefore = dragInsertBeforeRef.current;
+    const moved = dragMovedRef.current;
+    const currentLessons = lessonsRef.current || [];
+    clearLessonDragState();
+    if (!moved || from == null || insertBefore == null) return;
+    // Convert "insert before" in the original list into the final index after removal.
+    if (from < insertBefore) insertBefore -= 1;
+    if (insertBefore === from) return;
+    if (insertBefore < 0 || insertBefore >= currentLessons.length) {
+      if (insertBefore >= currentLessons.length) insertBefore = currentLessons.length - 1;
+      else return;
+    }
+    suppressLessonClickRef.current = true;
+    const nextLessons = [...currentLessons];
+    const [movedLesson] = nextLessons.splice(from, 1);
+    nextLessons.splice(insertBefore, 0, movedLesson);
+    const movedKey = lessonKeyOf(movedLesson, insertBefore);
+    applyLessonOrder(nextLessons, { selectKey: movedKey });
+    setSelectedAssessmentIndex(null);
+    setDropFlashKey(movedKey);
+    window.setTimeout(() => {
+      setDropFlashKey((prev) => (prev === movedKey ? '' : prev));
+    }, 450);
+  };
+
+  const updateGhostPosition = (clientX, clientY) => {
+    const node = dragGhostElRef.current;
+    if (!node) return;
+    const left = Math.max(8, clientX - dragOffsetRef.current.x);
+    const top = Math.max(8, clientY - dragOffsetRef.current.y);
+    node.style.left = `${left}px`;
+    node.style.top = `${top}px`;
+  };
+
+  const onLessonDragHandlePointerDown = (event, index) => {
+    if (event.button != null && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Clear any previous stuck drag before starting a new one.
+    if (dragLessonIndexRef.current != null) clearLessonDragState();
+
+    const row = event.currentTarget.closest('[data-lesson-row]');
+    const rect = row?.getBoundingClientRect?.();
+    const lesson = (lessonsRef.current || [])[index];
+    dragOffsetRef.current = {
+      x: rect ? Math.min(Math.max(12, event.clientX - rect.left), (rect.width || 40) - 12) : 20,
+      y: rect ? Math.min(Math.max(12, event.clientY - rect.top), (rect.height || 40) - 12) : 20,
+    };
+    dragGhostSizeRef.current = {
+      w: rect?.width || 240,
+      h: Math.min(rect?.height || 56, 72),
+    };
+    dragLessonIndexRef.current = index;
+    dragInsertBeforeRef.current = index;
+    dragMovedRef.current = false;
+    setDragLessonIndex(index);
+    setDragInsertBefore(index);
+    setDragGhost({
+      title: lesson?.title || `Lesson ${index + 1}`,
+      cover: lessonCoverOf(lesson, index),
+      duration: lesson?.durationMinutes || 10,
+      topics: (lesson?.keyTopics || []).length || 0,
+    });
+    document.body.style.cursor = 'grabbing';
+    document.body.style.userSelect = 'none';
+
+    // Position ghost on next paint once the element exists.
+    window.requestAnimationFrame(() => {
+      updateGhostPosition(event.clientX, event.clientY);
+    });
+
+    const onMove = (moveEvent) => {
+      if (dragLessonIndexRef.current == null) return;
+      dragMovedRef.current = true;
+      updateGhostPosition(moveEvent.clientX, moveEvent.clientY);
+
+      // Use stable row midpoints — do NOT reshuffle the DOM while dragging.
+      const insertBefore = resolveInsertBefore(moveEvent.clientY);
+      if (insertBefore !== dragInsertBeforeRef.current) {
+        dragInsertBeforeRef.current = insertBefore;
+        setDragInsertBefore(insertBefore);
+      }
+    };
+
+    const onUp = () => {
+      endLessonDrag();
+    };
+
+    const onKey = (keyEvent) => {
+      if (keyEvent.key === 'Escape') {
+        keyEvent.preventDefault();
+        clearLessonDragState();
+      }
+    };
+
+    detachLessonDragListeners();
+    dragListenersRef.current = { move: onMove, up: onUp, key: onKey };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
+    window.addEventListener('keydown', onKey);
+  };
+
+  // Safety: never leave a stuck ghost if the component unmounts mid-drag.
+  useEffect(() => () => {
+    detachLessonDragListeners();
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  }, []);
+
   const descLen = htmlPlainLength(selected?.description || '');
   const contentWords = htmlWordCount(selected?.contentHtml || '');
   const selectedHasVideo = lessonHasVideo(selected);
@@ -840,6 +1047,37 @@ export default function LmsLessonEditor() {
 
   return (
     <div className="-m-1 space-y-4 sm:-m-2">
+      {dragGhost ? (
+        <div
+          ref={dragGhostElRef}
+          className="pointer-events-none fixed z-[200] overflow-hidden rounded-xl border border-primary/30 bg-white shadow-2xl ring-2 ring-primary/20 will-change-transform"
+          style={{
+            width: dragGhostSizeRef.current.w,
+            left: 0,
+            top: 0,
+            transform: 'scale(1.03) rotate(1.5deg)',
+            opacity: 0.96,
+          }}
+        >
+          <div className="flex items-center gap-2 p-2">
+            <span className="inline-flex text-primary">
+              <GripVertical size={16} />
+            </span>
+            <img
+              src={dragGhost.cover}
+              alt=""
+              className="h-11 w-12 shrink-0 rounded-lg object-cover"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-slate-900">{dragGhost.title}</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                {dragGhost.duration} min · {dragGhost.topics} topics
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {/* Header */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <Link
@@ -1649,7 +1887,7 @@ export default function LmsLessonEditor() {
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 py-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Course outline</h3>
-                <p className="text-[11px] text-slate-400">Drag lessons to reorder · assessments stay with their lesson</p>
+                <p className="text-[11px] text-slate-400">Drag the grip or use ↑↓ · assessments stay with their lesson</p>
               </div>
               <button
                 type="button"
@@ -1659,7 +1897,10 @@ export default function LmsLessonEditor() {
                 <Plus size={12} /> Add
               </button>
             </div>
-            <div className="max-h-[68vh] space-y-2 overflow-auto p-2">
+            <div
+              ref={lessonListRef}
+              className={`max-h-[68vh] space-y-2 overflow-auto p-2 ${dragGhost ? 'cursor-grabbing select-none' : ''}`}
+            >
               {lessons.map((lesson, index) => {
                 const key = lessonKeyOf(lesson, index);
                 const active = key === lessonKeyOf(selected, selectedIndex);
@@ -1668,114 +1909,145 @@ export default function LmsLessonEditor() {
                   .map((row, ai) => ({ row, ai }))
                   .filter(({ row }) => Number(row.afterLessonOrder) === lessonOrder);
                 const isDragging = dragLessonIndex === index;
-                const isDragOver = dragOverLessonIndex === index && dragLessonIndex !== index;
+                const showLineBefore = dragLessonIndex != null
+                  && dragInsertBefore === index
+                  && dragInsertBefore !== dragLessonIndex
+                  && dragInsertBefore !== dragLessonIndex + 1;
+                const justDropped = dropFlashKey && dropFlashKey === key;
                 return (
-                  <div
-                    key={key}
-                    className={`space-y-1 rounded-xl transition ${
-                      isDragging ? 'opacity-50' : ''
-                    } ${isDragOver ? 'ring-2 ring-primary/40' : ''}`}
-                    draggable
-                    onDragStart={(e) => {
-                      setDragLessonIndex(index);
-                      setDragOverLessonIndex(index);
-                      e.dataTransfer.effectAllowed = 'move';
-                      e.dataTransfer.setData('text/plain', String(index));
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                      if (dragOverLessonIndex !== index) setDragOverLessonIndex(index);
-                    }}
-                    onDragEnter={(e) => {
-                      e.preventDefault();
-                      setDragOverLessonIndex(index);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const from = Number(e.dataTransfer.getData('text/plain'));
-                      const fromIndex = Number.isFinite(from) ? from : dragLessonIndex;
-                      reorderLesson(fromIndex, index);
-                      setDragLessonIndex(null);
-                      setDragOverLessonIndex(null);
-                    }}
-                    onDragEnd={() => {
-                      setDragLessonIndex(null);
-                      setDragOverLessonIndex(null);
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        commitKeyTopicsDraft();
-                        setSelectedAssessmentIndex(null);
-                        setSelectedLessonId(key);
-                        setPreviewTab('lesson');
-                        setBuilderSection('introduction');
-                      }}
-                      className={`flex w-full items-center gap-2 rounded-xl p-2 text-left transition ${
-                        active && selectedAssessmentIndex === null
-                          ? 'bg-primary/10 ring-1 ring-primary/30'
-                          : 'hover:bg-slate-50'
+                  <div key={key} className="relative">
+                    {showLineBefore ? (
+                      <div className="pointer-events-none absolute -top-1.5 right-1 left-1 z-10 h-1 rounded-full bg-primary shadow-[0_0_0_3px_rgba(37,99,235,0.15)]" />
+                    ) : null}
+                    <div
+                      data-lesson-row
+                      data-lesson-index={index}
+                      className={`space-y-1 rounded-xl transition-opacity duration-150 ${
+                        isDragging
+                          ? 'border-2 border-dashed border-primary/35 bg-primary/5 opacity-35'
+                          : justDropped
+                            ? 'ring-2 ring-emerald-400/60 bg-emerald-50/60'
+                            : ''
                       }`}
                     >
-                      <span
-                        className="inline-flex cursor-grab touch-none text-slate-300 active:cursor-grabbing"
-                        title="Drag to reorder"
-                        onMouseDown={(e) => e.stopPropagation()}
-                      >
-                        <GripVertical size={16} />
-                      </span>
-                      <img
-                        src={lessonCoverOf(lesson, index)}
-                        alt=""
-                        className="h-12 w-14 shrink-0 rounded-lg object-cover"
-                        draggable={false}
-                      />
-                      <div className="min-w-0">
-                        <p className={`truncate text-sm font-semibold ${active ? 'text-primary' : 'text-slate-900'}`}>
-                          {lesson.title}
-                        </p>
-                        <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-400">
-                          <Clock3 size={11} /> {lesson.durationMinutes || 10} min
-                          <span className="mx-0.5">·</span>
-                          {(lesson.keyTopics || []).length || 0} topics
-                        </p>
-                      </div>
-                    </button>
-
-                    {quizzesHere.map(({ row, ai }) => (
-                      <button
-                        key={`quiz-${ai}`}
-                        type="button"
-                        onClick={() => setSelectedAssessmentIndex(ai)}
-                        className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left ${
-                          selectedAssessmentIndex === ai
-                            ? 'border-amber-400 bg-amber-100 ring-1 ring-amber-300'
-                            : 'border-amber-200 bg-amber-50 hover:bg-amber-100/80'
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          if (suppressLessonClickRef.current) {
+                            suppressLessonClickRef.current = false;
+                            return;
+                          }
+                          commitKeyTopicsDraft();
+                          setSelectedAssessmentIndex(null);
+                          setSelectedLessonId(key);
+                          setPreviewTab('lesson');
+                          setBuilderSection('introduction');
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.currentTarget.click();
+                          }
+                        }}
+                        className={`flex w-full cursor-pointer items-center gap-1.5 rounded-xl p-2 text-left transition ${
+                          active && selectedAssessmentIndex === null && !isDragging
+                            ? 'bg-primary/10 ring-1 ring-primary/30'
+                            : 'hover:bg-slate-50'
                         }`}
                       >
-                        <ClipboardList size={13} className="shrink-0 text-amber-700" />
-                        <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-amber-950">
-                          {row.title || `Assessment ${ai + 1}`}
+                        <span
+                          data-lesson-drag-handle
+                          className="inline-flex shrink-0 cursor-grab touch-none select-none rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 active:cursor-grabbing"
+                          title="Drag to reorder"
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => onLessonDragHandlePointerDown(e, index)}
+                        >
+                          <GripVertical size={16} />
                         </span>
-                        <span className="text-[10px] font-bold text-amber-800">
-                          {(row.questions || []).length} Q ·{' '}
-                          {Number(row.passScore) > 0 ? row.passScore : (course.passScore || 80)}%
-                        </span>
-                      </button>
-                    ))}
+                        <img
+                          src={lessonCoverOf(lesson, index)}
+                          alt=""
+                          className="h-12 w-14 shrink-0 rounded-lg object-cover"
+                          draggable={false}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className={`truncate text-sm font-semibold ${active ? 'text-primary' : 'text-slate-900'}`}>
+                            {index + 1}. {lesson.title}
+                          </p>
+                          <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-400">
+                            <Clock3 size={11} /> {lesson.durationMinutes || 10} min
+                            <span className="mx-0.5">·</span>
+                            {(lesson.keyTopics || []).length || 0} topics
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-col gap-0.5">
+                          <button
+                            type="button"
+                            title="Move up"
+                            disabled={index === 0 || Boolean(dragGhost)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              reorderLesson(index, index - 1);
+                            }}
+                            className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                          >
+                            <ArrowUp size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Move down"
+                            disabled={index >= lessons.length - 1 || Boolean(dragGhost)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              reorderLesson(index, index + 1);
+                            }}
+                            className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                          >
+                            <ArrowDown size={14} />
+                          </button>
+                        </div>
+                      </div>
 
-                    <button
-                      type="button"
-                      onClick={() => openAssessmentModal(lesson, index)}
-                      className="flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-amber-300/80 bg-white px-2 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-50"
-                    >
-                      <Plus size={11} /> Add assessment
-                    </button>
+                      {quizzesHere.map(({ row, ai }) => (
+                        <button
+                          key={`quiz-${ai}`}
+                          type="button"
+                          onClick={() => setSelectedAssessmentIndex(ai)}
+                          className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left ${
+                            selectedAssessmentIndex === ai
+                              ? 'border-amber-400 bg-amber-100 ring-1 ring-amber-300'
+                              : 'border-amber-200 bg-amber-50 hover:bg-amber-100/80'
+                          }`}
+                        >
+                          <ClipboardList size={13} className="shrink-0 text-amber-700" />
+                          <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-amber-950">
+                            {row.title || `Assessment ${ai + 1}`}
+                          </span>
+                          <span className="text-[10px] font-bold text-amber-800">
+                            {(row.questions || []).length} Q ·{' '}
+                            {Number(row.passScore) > 0 ? row.passScore : (course.passScore || 80)}%
+                          </span>
+                        </button>
+                      ))}
+
+                      <button
+                        type="button"
+                        onClick={() => openAssessmentModal(lesson, index)}
+                        className="flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-amber-300/80 bg-white px-2 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-50"
+                      >
+                        <Plus size={11} /> Add assessment
+                      </button>
+                    </div>
                   </div>
                 );
               })}
+              {dragLessonIndex != null
+                && dragInsertBefore === lessons.length
+                && dragInsertBefore !== dragLessonIndex
+                && dragInsertBefore !== dragLessonIndex + 1 ? (
+                  <div className="mx-1 h-1 rounded-full bg-primary shadow-[0_0_0_3px_rgba(37,99,235,0.15)]" />
+                ) : null}
             </div>
             <div className="space-y-2 border-t border-slate-100 px-4 py-3">
               <button
@@ -2076,6 +2348,18 @@ export default function LmsLessonEditor() {
                             {key === 'topics' ? 'Key Topics' : key}
                           </button>
                         ))}
+                        <button
+                          type="button"
+                          onClick={generateLessonReadingWithAi}
+                          disabled={generatingLessonContent || !selected}
+                          className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-2 text-[11px] font-bold text-primary hover:bg-primary/10 disabled:opacity-60"
+                          title={`Generate at least ${MIN_READING_WORDS} words of reading content for this lesson`}
+                        >
+                          {generatingLessonContent
+                            ? <Loader2 size={12} className="animate-spin" />
+                            : <Sparkles size={12} />}
+                          {generatingLessonContent ? 'Generating…' : 'Generate content'}
+                        </button>
                       </div>
                       <div className="space-y-3">
                         {builderSection === 'topics' ? (
@@ -2094,9 +2378,27 @@ export default function LmsLessonEditor() {
                           </div>
                         ) : (
                           <div>
-                            <label className="mb-1.5 block text-xs font-semibold text-slate-600">
-                              Reading content {!selectedHasVideo ? <span className="text-rose-500">*</span> : '(optional if video is set)'}
-                            </label>
+                            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                              <label className="text-xs font-semibold text-slate-600">
+                                {builderSection === 'introduction' ? 'Lesson introduction' : 'Reading content'}
+                                {!selectedHasVideo ? <span className="text-rose-500"> *</span> : (
+                                  <span className="font-normal text-slate-400"> (optional if video is set)</span>
+                                )}
+                              </label>
+                              <button
+                                type="button"
+                                onClick={generateLessonReadingWithAi}
+                                disabled={generatingLessonContent || !selected}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-primary-hover disabled:opacity-60"
+                              >
+                                {generatingLessonContent
+                                  ? <Loader2 size={12} className="animate-spin" />
+                                  : <Sparkles size={12} />}
+                                {generatingLessonContent
+                                  ? 'Generating…'
+                                  : `Generate ${MIN_READING_WORDS}+ words`}
+                              </button>
+                            </div>
                             <LmsRichTextEditor
                               value={selected.contentHtml || ''}
                               onChange={(html) => updateLessonField('contentHtml', html)}

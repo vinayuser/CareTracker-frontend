@@ -342,6 +342,7 @@ const API_ROUTES = {
       LESSON_COVER: (id) => `/agency/lms/courses/${id}/lesson-cover`,
       LESSON_DOCUMENT: (id) => `/agency/lms/courses/${id}/lesson-document`,
       GENERATE_ASSESSMENT: (id) => `/agency/lms/courses/${id}/generate-assessment`,
+      GENERATE_LESSON_CONTENT: (id) => `/agency/lms/courses/${id}/generate-lesson-content`,
       CERTIFICATE_TEMPLATE: (id) => `/agency/lms/courses/${id}/certificate-template`,
       CERTIFICATE_ASSET: (id) => `/agency/lms/courses/${id}/certificate-asset`,
       BRANDING: '/agency/lms/branding',

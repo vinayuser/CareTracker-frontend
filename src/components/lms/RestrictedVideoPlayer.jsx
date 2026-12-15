@@ -647,9 +647,13 @@ export default function RestrictedVideoPlayer({
     }
   };
 
+  const shellClass = isFullscreen
+    ? 'relative h-full w-full overflow-hidden bg-slate-900 select-none'
+    : 'relative aspect-video w-full min-h-[220px] overflow-hidden rounded-xl bg-slate-900 select-none sm:min-h-[300px] lg:min-h-0';
+
   if (!embedUrl) {
     return (
-      <div className="flex aspect-video items-center justify-center rounded-xl bg-slate-900 text-sm text-white/70">
+      <div className="flex aspect-video min-h-[220px] items-center justify-center rounded-xl bg-slate-900 text-sm text-white/70 sm:min-h-[300px] lg:min-h-0">
         No video added for this lesson
       </div>
     );
@@ -657,11 +661,11 @@ export default function RestrictedVideoPlayer({
 
   if (!videoId) {
     return (
-      <div ref={wrapRef} className="relative aspect-video overflow-hidden rounded-xl bg-slate-900">
+      <div ref={wrapRef} className={shellClass}>
         <iframe
           title={title}
           src={embedUrl}
-          className="pointer-events-none h-full w-full"
+          className="pointer-events-none absolute inset-0 h-full w-full"
           allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
         />
         <div className="absolute inset-x-0 bottom-0 z-20 flex items-center justify-end gap-2 bg-gradient-to-t from-black/80 to-transparent px-3 py-3">
@@ -681,10 +685,10 @@ export default function RestrictedVideoPlayer({
   return (
     <div
       ref={wrapRef}
-      className="relative aspect-video overflow-hidden rounded-xl bg-slate-900 select-none"
+      className={shellClass}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="absolute inset-0 overflow-hidden">
+      <div className="absolute inset-0 overflow-hidden [&_iframe]:absolute [&_iframe]:inset-0 [&_iframe]:h-full [&_iframe]:w-full">
         <div ref={hostRef} className="h-full w-full" />
       </div>
 
@@ -710,11 +714,11 @@ export default function RestrictedVideoPlayer({
         </div>
       ) : null}
 
-      <div className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 pt-8 pb-3">
+      <div className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-2.5 pt-8 pb-2.5 sm:px-3 sm:pb-3">
         <div className="mb-2">
           <div
             ref={barRef}
-            className="relative h-2 cursor-pointer touch-none overflow-hidden rounded-full bg-white/20"
+            className="relative h-2.5 cursor-pointer touch-none overflow-hidden rounded-full bg-white/20 sm:h-2"
             role="slider"
             tabIndex={ready ? 0 : -1}
             aria-label="Seek within watched portion"
@@ -758,13 +762,13 @@ export default function RestrictedVideoPlayer({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={togglePlay}
               disabled={!ready}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-slate-900 hover:bg-slate-100 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-2 text-xs font-bold text-slate-900 hover:bg-slate-100 disabled:opacity-50 sm:px-3.5"
             >
               {playing ? <Pause size={14} /> : <Play size={14} />}
               {playing ? 'Pause' : 'Play'}
@@ -773,7 +777,7 @@ export default function RestrictedVideoPlayer({
               type="button"
               onClick={rewindTenSeconds}
               disabled={!ready || currentTime <= 0}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-2 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-50 sm:px-3"
               title="Back 10 seconds"
               aria-label="Back 10 seconds"
             >
@@ -784,13 +788,14 @@ export default function RestrictedVideoPlayer({
               type="button"
               onClick={startFromBeginning}
               disabled={!ready}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-2 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-50 sm:px-3.5"
               title="Start from beginning"
             >
-              <RotateCcw size={14} /> Start from beginning
+              <RotateCcw size={14} />
+              <span className="hidden sm:inline">Restart</span>
             </button>
             <div
-              className="flex items-center gap-1.5 rounded-lg bg-white/15 px-2 py-1.5"
+              className="hidden items-center gap-1.5 rounded-lg bg-white/15 px-2 py-1.5 sm:flex"
               onClick={(event) => event.stopPropagation()}
               onPointerDown={(event) => event.stopPropagation()}
             >
@@ -824,10 +829,10 @@ export default function RestrictedVideoPlayer({
           <button
             type="button"
             onClick={toggleFullscreen}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/25"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-2 text-xs font-semibold text-white hover:bg-white/25 sm:px-3.5"
           >
             {isFullscreen ? <Minimize size={14} /> : <Maximize size={14} />}
-            {isFullscreen ? 'Exit full screen' : 'Full screen'}
+            <span className="hidden sm:inline">{isFullscreen ? 'Exit full screen' : 'Full screen'}</span>
           </button>
         </div>
       </div>
