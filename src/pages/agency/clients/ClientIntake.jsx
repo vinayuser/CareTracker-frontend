@@ -61,6 +61,23 @@ export default function ClientIntake() {
     }
   };
 
+  const onPatch = (partial = {}) => {
+    setForm((prev) => {
+      const next = { ...prev };
+      Object.entries(partial).forEach(([field, value]) => {
+        next[field] = sanitizeClientField(field, value);
+      });
+      return next;
+    });
+    setErrors((prev) => {
+      const next = { ...prev };
+      Object.keys(partial).forEach((field) => {
+        delete next[field];
+      });
+      return next;
+    });
+  };
+
   const handleNext = () => {
     const stepErrors = validateClientStepOne(form);
     if (Object.keys(stepErrors).length > 0) {
@@ -133,9 +150,9 @@ export default function ClientIntake() {
         <ClientIntakeStepper currentStep={step} />
 
         {step === 1 ? (
-          <ClientIntakeStepOne form={form} onChange={onChange} errors={errors} />
+          <ClientIntakeStepOne form={form} onChange={onChange} onPatch={onPatch} errors={errors} />
         ) : (
-          <ClientIntakeStepTwo form={form} onChange={onChange} errors={errors} />
+          <ClientIntakeStepTwo form={form} onChange={onChange} onPatch={onPatch} errors={errors} />
         )}
 
         <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-6">

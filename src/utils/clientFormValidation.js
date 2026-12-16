@@ -11,7 +11,7 @@ export const CLIENT_MAX = {
   medium: 100,
   long: 500,
   ssn: 4,
-  state: 2,
+  state: 40,
 };
 
 const PHONE_FIELDS = new Set([
@@ -63,16 +63,38 @@ function sanitizePolicyId(value) {
   return String(value || '').replace(/[^a-zA-Z0-9\- ]/g, '').slice(0, CLIENT_MAX.short);
 }
 
+function formatPostalInput(value = '') {
+  const raw = String(value || '');
+  if (/[a-zA-Z]/.test(raw)) {
+    return raw.replace(/[^a-zA-Z0-9 \-]/g, '').slice(0, 12).toUpperCase();
+  }
+  return formatLeadZipInput(raw);
+}
+
+function isValidPostalCode(value = '') {
+  const raw = String(value || '').trim();
+  if (!raw) return false;
+  if (isValidZipLocation(raw)) return true;
+  return /^[A-Za-z0-9][A-Za-z0-9 \-]{1,11}$/.test(raw);
+}
+
+function sanitizeState(value = '') {
+  const cleaned = String(value || '').replace(/[^a-zA-Z .'-]/g, '').trim();
+  const letters = cleaned.replace(/[^a-zA-Z]/g, '');
+  if (letters.length <= 2) return letters.toUpperCase();
+  return clamp(cleaned, CLIENT_MAX.state);
+}
+
 /** Sanitize a client intake field value by type before storing in form state. */
 export function sanitizeClientField(field, value) {
   if (typeof value !== 'string') return value;
   if (SKIP_SANITIZE_FIELDS.has(field)) return value;
 
   if (PHONE_FIELDS.has(field)) return formatUsPhone(value);
-  if (ZIP_FIELDS.has(field)) return formatLeadZipInput(value);
+  if (ZIP_FIELDS.has(field)) return formatPostalInput(value);
   if (field === 'ssnLast4') return digitsOnly(value).slice(0, CLIENT_MAX.ssn);
   if (field === 'state' || field === 'billingState') {
-    return clamp(value.replace(/[^a-zA-Z]/g, '').toUpperCase(), CLIENT_MAX.state);
+    return sanitizeState(value);
   }
   if (POLICY_ID_FIELDS.has(field)) return sanitizePolicyId(value);
   if (SHORT_FIELDS.has(field)) return clamp(value, CLIENT_MAX.short);
@@ -84,7 +106,7 @@ export function sanitizeClientField(field, value) {
 export function clientFieldMaxLength(field) {
   if (field === 'ssnLast4') return CLIENT_MAX.ssn;
   if (field === 'state' || field === 'billingState') return CLIENT_MAX.state;
-  if (ZIP_FIELDS.has(field)) return 10;
+  if (ZIP_FIELDS.has(field)) return 12;
   if (PHONE_FIELDS.has(field)) return 14;
   if (SHORT_FIELDS.has(field) || POLICY_ID_FIELDS.has(field)) return CLIENT_MAX.short;
   if (MEDIUM_FIELDS.has(field)) return CLIENT_MAX.medium;
@@ -109,7 +131,7 @@ function emailError(value) {
 function zipError(value, label = 'ZIP') {
   const raw = String(value || '').trim();
   if (!raw) return '';
-  if (!isValidZipLocation(raw)) return `Enter a valid ${label} (e.g. 78701 or 78701-1234)`;
+  if (!isValidPostalCode(raw)) return `Enter a valid ${label} (e.g. 78701, 78701-1234, or a postal code)`;
   return '';
 }
 

@@ -22,6 +22,8 @@ export const EMPTY_CLIENT_FORM = {
   homeLng: null,
   /** null = use agency EVV geofence radius */
   geofenceRadiusMeters: null,
+  geofenceShape: 'circle',
+  geofencePath: [],
   phone: '',
   phoneHome: '',
   email: '',

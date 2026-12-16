@@ -166,7 +166,7 @@ export default function EvvSettings() {
           <h2 className="text-base font-semibold text-gray-900">Soft geofence</h2>
           <p className="mt-1 text-sm text-gray-500">
             Agency default radius for EVV check-in vs client home / visit address.
-            Individual clients can override this on their intake address geofence.
+            Individual clients can draw a circle, rectangle, or custom polygon on intake.
           </p>
           <div className="mt-4 space-y-3">
             <label className="block">
@@ -188,7 +188,7 @@ export default function EvvSettings() {
               >
                 <option value="off">Off (capture GPS only)</option>
                 <option value="warn">Warn (allow check-in)</option>
-                <option value="block">Block check-in outside radius</option>
+                <option value="block">Block check-in outside the geofence</option>
               </select>
             </label>
           </div>
