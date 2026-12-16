@@ -310,9 +310,9 @@ export function ClientIntakeStepOne({ form, onChange, onPatch, errors = {} }) {
                     <span className="mb-1 block text-xs font-medium text-slate-600">Radius (meters)</span>
                     <input
                       type="number"
-                      min={50}
+                      min={10}
                       max={5000}
-                      step={10}
+                      step={1}
                       value={form.geofenceRadiusMeters ?? ''}
                       placeholder="Agency default"
                       onChange={(e) => {
@@ -321,7 +321,7 @@ export function ClientIntakeStepOne({ form, onChange, onPatch, errors = {} }) {
                           onChange('geofenceRadiusMeters', null);
                           return;
                         }
-                        onChange('geofenceRadiusMeters', Math.max(50, Number(raw) || 50));
+                        onChange('geofenceRadiusMeters', Math.max(10, Number(raw) || 10));
                       }}
                       className={`${inputClass} w-40`}
                     />

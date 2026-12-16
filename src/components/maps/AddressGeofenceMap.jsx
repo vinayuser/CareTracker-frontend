@@ -592,7 +592,7 @@ function AddressGeofenceMap({
         const circle = new maps.Circle({
           map,
           center: start,
-          radius: Math.max(50, Number(radiusMeters) || 500),
+          radius: Math.max(10, Number(radiusMeters) || 500),
           ...SHAPE_STYLE,
           fillOpacity: 0.14,
           clickable: false,
@@ -753,7 +753,7 @@ function AddressGeofenceMap({
       return;
     }
     circleRef.current.setVisible(true);
-    circleRef.current.setRadius(Math.max(50, Number(radiusMeters) || 500));
+    circleRef.current.setRadius(Math.max(10, Number(radiusMeters) || 500));
   }, [ready, useFallback, radiusMeters, hasCoords, lat, lng, showCircle]);
 
   const finishPolygon = () => {
