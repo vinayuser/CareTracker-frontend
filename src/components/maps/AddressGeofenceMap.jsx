@@ -1,5 +1,5 @@
-import { memo, useEffect, useRef, useState } from 'react';
-import { MapPinned } from 'lucide-react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { MapPinned, Minus, Plus, LocateFixed } from 'lucide-react';
 import {
   didGoogleMapsAuthFail,
   hasGoogleMapsApiKey,
@@ -18,6 +18,7 @@ const SHAPE_STYLE = {
 };
 
 const METERS_PER_DEG_LAT = 111320;
+const TILE_SIZE = 256;
 
 function normalizePath(path) {
   return (Array.isArray(path) ? path : [])
@@ -62,31 +63,48 @@ function metersPerDegLng(lat) {
   return METERS_PER_DEG_LAT * Math.cos((Number(lat) || 0) * Math.PI / 180);
 }
 
-function createProjector({ center, width, height, spanMeters }) {
+function lonToTileX(lng, zoom) {
+  return ((Number(lng) + 180) / 360) * (2 ** zoom);
+}
+
+function latToTileY(lat, zoom) {
+  const rad = (Number(lat) * Math.PI) / 180;
+  return ((1 - Math.log(Math.tan(rad) + (1 / Math.cos(rad))) / Math.PI) / 2) * (2 ** zoom);
+}
+
+function tileXToLon(x, zoom) {
+  return (x / (2 ** zoom)) * 360 - 180;
+}
+
+function tileYToLat(y, zoom) {
+  const n = Math.PI - (2 * Math.PI * y) / (2 ** zoom);
+  return (180 / Math.PI) * Math.atan(Math.sinh(n));
+}
+
+function createProjector({ center, width, height, zoom }) {
   const safeWidth = Math.max(width, 1);
   const safeHeight = Math.max(height, 1);
-  const metersAcross = Math.max(spanMeters, 200);
+  const centerX = lonToTileX(center.lng, zoom) * TILE_SIZE;
+  const centerY = latToTileY(center.lat, zoom) * TILE_SIZE;
   return {
     toXY(lat, lng) {
-      const dx = (Number(lng) - center.lng) * metersPerDegLng(center.lat);
-      const dy = (Number(lat) - center.lat) * METERS_PER_DEG_LAT;
       return {
-        x: safeWidth / 2 + (dx / metersAcross) * safeWidth,
-        y: safeHeight / 2 - (dy / metersAcross) * safeHeight,
+        x: lonToTileX(lng, zoom) * TILE_SIZE - centerX + safeWidth / 2,
+        y: latToTileY(lat, zoom) * TILE_SIZE - centerY + safeHeight / 2,
       };
     },
     toLatLng(x, y) {
-      const dx = ((x - safeWidth / 2) / safeWidth) * metersAcross;
-      const dy = ((safeHeight / 2 - y) / safeHeight) * metersAcross;
+      const worldX = centerX + (x - safeWidth / 2);
+      const worldY = centerY + (y - safeHeight / 2);
       return {
-        lat: center.lat + dy / METERS_PER_DEG_LAT,
-        lng: center.lng + dx / metersPerDegLng(center.lat),
+        lat: tileYToLat(worldY / TILE_SIZE, zoom),
+        lng: tileXToLon(worldX / TILE_SIZE, zoom),
       };
     },
   };
 }
 
-function FallbackGeofenceCanvas({
+function FallbackGeofenceMap({
   lat,
   lng,
   radiusMeters,
@@ -94,6 +112,7 @@ function FallbackGeofenceCanvas({
   path,
   draftPoints,
   height,
+  tool,
   onLocationChange,
   onShapeChange,
   onDraftChange,
@@ -102,13 +121,27 @@ function FallbackGeofenceCanvas({
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
   const dragRef = useRef(null);
+  const panRef = useRef(null);
   const [size, setSize] = useState({ width: 640, height });
   const hasCoords = hasValidCoords(lat, lng);
-  const center = hasCoords ? { lat: Number(lat), lng: Number(lng) } : TEXAS_CENTER;
   const savedPath = normalizePath(path);
-  const spanMeters = hasCoords
-    ? Math.max(900, (Number(radiusMeters) || 500) * 3.2)
-    : 180000;
+  const [view, setView] = useState(() => ({
+    lat: hasCoords ? Number(lat) : TEXAS_CENTER.lat,
+    lng: hasCoords ? Number(lng) : TEXAS_CENTER.lng,
+    zoom: hasCoords ? 16 : TEXAS_ZOOM,
+  }));
+
+  useEffect(() => {
+    if (!hasCoords) {
+      setView({ lat: TEXAS_CENTER.lat, lng: TEXAS_CENTER.lng, zoom: TEXAS_ZOOM });
+      return;
+    }
+    setView((prev) => ({
+      lat: Number(lat),
+      lng: Number(lng),
+      zoom: prev.zoom < 14 ? 16 : prev.zoom,
+    }));
+  }, [hasCoords, lat, lng]);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -130,6 +163,33 @@ function FallbackGeofenceCanvas({
     };
   }, [height]);
 
+  const tiles = useMemo(() => {
+    const zoom = Math.max(3, Math.min(19, Math.round(view.zoom)));
+    const projectorCenterX = lonToTileX(view.lng, zoom) * TILE_SIZE;
+    const projectorCenterY = latToTileY(view.lat, zoom) * TILE_SIZE;
+    const left = projectorCenterX - size.width / 2;
+    const top = projectorCenterY - size.height / 2;
+    const startX = Math.floor(left / TILE_SIZE);
+    const startY = Math.floor(top / TILE_SIZE);
+    const endX = Math.floor((left + size.width) / TILE_SIZE);
+    const endY = Math.floor((top + size.height) / TILE_SIZE);
+    const max = 2 ** zoom;
+    const rows = [];
+    for (let x = startX; x <= endX; x += 1) {
+      for (let y = startY; y <= endY; y += 1) {
+        if (y < 0 || y >= max) continue;
+        const wrappedX = ((x % max) + max) % max;
+        rows.push({
+          key: `${zoom}-${wrappedX}-${y}-${x}`,
+          src: `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${y}.png`,
+          left: x * TILE_SIZE - left,
+          top: y * TILE_SIZE - top,
+        });
+      }
+    }
+    return rows;
+  }, [size.height, size.width, view.lat, view.lng, view.zoom]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -141,25 +201,14 @@ function FallbackGeofenceCanvas({
     canvas.style.width = `${width}px`;
     canvas.style.height = `${canvasHeight}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, canvasHeight);
 
-    ctx.fillStyle = '#e8f1fb';
-    ctx.fillRect(0, 0, width, canvasHeight);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x < width; x += 28) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, canvasHeight);
-      ctx.stroke();
-    }
-    for (let y = 0; y < canvasHeight; y += 28) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-      ctx.stroke();
-    }
-
-    const projector = createProjector({ center, width, height: canvasHeight, spanMeters });
+    const projector = createProjector({
+      center: view,
+      width,
+      height: canvasHeight,
+      zoom: view.zoom,
+    });
     const drawRing = (points, { fill = true, close = true } = {}) => {
       if (!points.length) return;
       ctx.beginPath();
@@ -185,9 +234,10 @@ function FallbackGeofenceCanvas({
       });
     };
 
-    if (hasCoords && (shape || 'circle') === 'circle') {
+    if (hasCoords && tool === 'circle') {
       const pin = projector.toXY(Number(lat), Number(lng));
-      const radiusPx = ((Number(radiusMeters) || 500) / spanMeters) * size.width;
+      const metersPerPixel = 156543.03392 * Math.cos((view.lat * Math.PI) / 180) / (2 ** view.zoom);
+      const radiusPx = (Number(radiusMeters) || 500) / Math.max(metersPerPixel, 0.01);
       ctx.beginPath();
       ctx.arc(pin.x, pin.y, Math.max(radiusPx, 8), 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(37, 99, 235, 0.14)';
@@ -195,7 +245,7 @@ function FallbackGeofenceCanvas({
       ctx.strokeStyle = '#1d4ed8';
       ctx.lineWidth = 2;
       ctx.stroke();
-    } else if (savedPath.length) {
+    } else if ((shape === 'rectangle' || shape === 'polygon') && savedPath.length) {
       drawRing(savedPath);
     }
 
@@ -213,11 +263,7 @@ function FallbackGeofenceCanvas({
       ctx.lineWidth = 2;
       ctx.stroke();
     }
-
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-    ctx.font = '12px sans-serif';
-    ctx.fillText(hasCoords ? 'Client home' : 'Texas', 12, canvasHeight - 14);
-  }, [center, draftPoints, hasCoords, height, lat, lng, radiusMeters, savedPath, shape, size, spanMeters]);
+  }, [draftPoints, hasCoords, lat, lng, radiusMeters, savedPath, shape, size, tool, view]);
 
   const eventPoint = (event) => {
     const canvas = canvasRef.current;
@@ -228,33 +274,74 @@ function FallbackGeofenceCanvas({
   };
 
   const projectorForEvent = () => createProjector({
-    center,
+    center: view,
     width: size.width,
     height: size.height,
-    spanMeters,
+    zoom: view.zoom,
   });
 
-  const placePinIfNeeded = (latLng) => {
-    if (hasCoords) return true;
-    onLocationChange?.(latLng);
-    return false;
+  const zoomBy = (delta) => {
+    setView((prev) => ({
+      ...prev,
+      zoom: Math.max(3, Math.min(19, prev.zoom + delta)),
+    }));
+  };
+
+  const recenter = () => {
+    setView({
+      lat: hasCoords ? Number(lat) : TEXAS_CENTER.lat,
+      lng: hasCoords ? Number(lng) : TEXAS_CENTER.lng,
+      zoom: hasCoords ? 16 : TEXAS_ZOOM,
+    });
   };
 
   const handlePointerDown = (event) => {
     event.preventDefault();
     const point = eventPoint(event);
+    if (tool === 'move' || tool === 'circle') {
+      panRef.current = {
+        x: point.x,
+        y: point.y,
+        lat: view.lat,
+        lng: view.lng,
+        moved: false,
+      };
+      return;
+    }
     const latLng = projectorForEvent().toLatLng(point.x, point.y);
-    if (!placePinIfNeeded(latLng)) return;
-    if ((shape || 'circle') === 'rectangle') {
+    if (!hasCoords) {
+      onLocationChange?.(latLng);
+      return;
+    }
+    if (tool === 'rectangle') {
       dragRef.current = { start: latLng, current: latLng };
       onDraftChange?.(rectanglePathFromBounds(latLng, latLng));
     }
   };
 
   const handlePointerMove = (event) => {
-    if (!dragRef.current || (shape || 'circle') !== 'rectangle') return;
-    event.preventDefault();
     const point = eventPoint(event);
+    if (panRef.current) {
+      event.preventDefault();
+      const dx = point.x - panRef.current.x;
+      const dy = point.y - panRef.current.y;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) panRef.current.moved = true;
+      const projector = createProjector({
+        center: { lat: panRef.current.lat, lng: panRef.current.lng },
+        width: size.width,
+        height: size.height,
+        zoom: view.zoom,
+      });
+      const next = projector.toLatLng(size.width / 2 - dx, size.height / 2 - dy);
+      setView((prev) => ({
+        ...prev,
+        lat: next.lat,
+        lng: next.lng,
+      }));
+      return;
+    }
+    if (!dragRef.current || tool !== 'rectangle') return;
+    event.preventDefault();
     const latLng = projectorForEvent().toLatLng(point.x, point.y);
     dragRef.current.current = latLng;
     onDraftChange?.(rectanglePathFromBounds(dragRef.current.start, latLng));
@@ -262,8 +349,12 @@ function FallbackGeofenceCanvas({
 
   const handlePointerUp = (event) => {
     const point = eventPoint(event);
+    if (panRef.current) {
+      panRef.current = null;
+      return;
+    }
     const latLng = projectorForEvent().toLatLng(point.x, point.y);
-    if ((shape || 'circle') === 'rectangle' && dragRef.current) {
+    if (tool === 'rectangle' && dragRef.current) {
       const nextPath = rectanglePathFromBounds(dragRef.current.start, latLng);
       dragRef.current = null;
       onDraftChange?.([]);
@@ -274,37 +365,77 @@ function FallbackGeofenceCanvas({
       }
       return;
     }
-    if ((shape || 'circle') === 'polygon' && hasCoords) {
+    if (tool === 'polygon' && hasCoords) {
       onDraftChange?.([...(draftPoints || []), latLng]);
     }
   };
 
   return (
-    <div ref={wrapRef} className="relative" style={{ height }}>
+    <div ref={wrapRef} className="relative overflow-hidden bg-slate-200" style={{ height }}>
+      {tiles.map((tile) => (
+        <img
+          key={tile.key}
+          src={tile.src}
+          alt=""
+          draggable={false}
+          className="pointer-events-none absolute max-w-none"
+          style={{ left: tile.left, top: tile.top, width: TILE_SIZE, height: TILE_SIZE }}
+        />
+      ))}
       <canvas
         ref={canvasRef}
         role="application"
         aria-label="Geofence drawing map"
-        className="block h-full w-full cursor-crosshair touch-none"
+        className={`absolute inset-0 h-full w-full touch-none ${
+          tool === 'move' || tool === 'circle' ? 'cursor-grab' : 'cursor-crosshair'
+        }`}
         onMouseDown={handlePointerDown}
         onMouseMove={handlePointerMove}
         onMouseUp={handlePointerUp}
         onMouseLeave={() => {
+          panRef.current = null;
           dragRef.current = null;
         }}
+        onWheel={(event) => {
+          event.preventDefault();
+          zoomBy(event.deltaY > 0 ? -1 : 1);
+        }}
       />
-      <div className="pointer-events-none absolute left-3 top-3 max-w-[80%] rounded-lg bg-white/95 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm">
-        {message || (hasCoords
-          ? `Client home · ${shape || 'circle'} · draw on this map`
-          : 'Texas · click the map to place the home pin, then draw')}
+      <div className="absolute right-3 top-3 flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+        <button type="button" onClick={() => zoomBy(1)} className="p-1.5 text-slate-700 hover:bg-slate-50" aria-label="Zoom in">
+          <Plus size={14} />
+        </button>
+        <button type="button" onClick={() => zoomBy(-1)} className="border-t border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50" aria-label="Zoom out">
+          <Minus size={14} />
+        </button>
+        <button type="button" onClick={recenter} className="border-t border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50" aria-label="Recenter map">
+          <LocateFixed size={14} />
+        </button>
       </div>
+      <div className="pointer-events-none absolute left-3 top-3 max-w-[70%] rounded-lg bg-white/95 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm">
+        {hasCoords
+          ? (tool === 'rectangle'
+            ? 'Drag to draw the rectangle'
+            : tool === 'polygon'
+              ? 'Click to add polygon corners'
+              : 'Client home · drag to move the map')
+          : 'Texas · drag to move, then search an address'}
+      </div>
+      <p className="pointer-events-none absolute bottom-1 right-2 text-[10px] text-slate-600">
+        © OpenStreetMap
+      </p>
+      {message ? (
+        <div className="pointer-events-none absolute bottom-6 left-3 max-w-[80%] rounded-lg bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-600 shadow-sm">
+          {message}
+        </div>
+      ) : null}
     </div>
   );
 }
 
 /**
  * Street map of the client home. Defaults to Texas until an address is chosen.
- * Supports circle radius, dragged rectangle, and click-to-draw polygon geofences.
+ * Supports pan/zoom plus circle, rectangle, and polygon geofences.
  */
 function AddressGeofenceMap({
   lat = null,
@@ -315,7 +446,7 @@ function AddressGeofenceMap({
   onLocationChange,
   onShapeChange,
   className = '',
-  height = 340,
+  height = 380,
 }) {
   const mapElRef = useRef(null);
   const mapRef = useRef(null);
@@ -325,7 +456,7 @@ function AddressGeofenceMap({
   const previewRef = useRef(null);
   const onLocationChangeRef = useRef(onLocationChange);
   const onShapeChangeRef = useRef(onShapeChange);
-  const drawModeRef = useRef(shape);
+  const drawModeRef = useRef('move');
   const hasCoordsRef = useRef(false);
   const draftPointsRef = useRef([]);
   const rectStartRef = useRef(null);
@@ -339,7 +470,10 @@ function AddressGeofenceMap({
   const hasCoords = hasValidCoords(lat, lng);
   const savedPath = normalizePath(path);
   const pathKey = savedPath.map((point) => `${point.lat},${point.lng}`).join('|');
-  const mode = shape || 'circle';
+  const [tool, setTool] = useState(() => (
+    savedPath.length >= 3 && (shape === 'rectangle' || shape === 'polygon') ? shape : 'move'
+  ));
+  const showCircle = tool === 'circle';
 
   useEffect(() => {
     onLocationChangeRef.current = onLocationChange;
@@ -347,17 +481,23 @@ function AddressGeofenceMap({
   }, [onLocationChange, onShapeChange]);
 
   useEffect(() => {
-    drawModeRef.current = shape || 'circle';
-  }, [shape]);
+    drawModeRef.current = tool;
+  }, [tool]);
 
   useEffect(() => {
     hasCoordsRef.current = hasCoords;
   }, [hasCoords]);
 
+  useEffect(() => {
+    if (savedPath.length >= 3 && (shape === 'rectangle' || shape === 'polygon')) {
+      setTool(shape);
+    }
+  }, [shape, savedPath.length]);
+
   useEffect(() => onGoogleMapsAuthFailure(() => {
     setAuthFailed(true);
     setUseFallback(true);
-    setError('Google Maps is not authorized for this site. You can still draw the geofence on the fallback map.');
+    setError('Google Maps is not authorized for this site. Drag, zoom, and draw on this map.');
   }), []);
 
   const emitShape = (nextShape, nextPath) => {
@@ -402,21 +542,8 @@ function AddressGeofenceMap({
   };
 
   const fitHome = (maps, map, position) => {
-    if (polygonRef.current) {
-      const bounds = new maps.LatLngBounds();
-      polygonRef.current.getPath().forEach((point) => bounds.extend(point));
-      map.fitBounds(bounds, 56);
-      return;
-    }
-    if (circleRef.current?.getBounds && circleRef.current.getVisible()) {
-      const bounds = circleRef.current.getBounds();
-      if (bounds) {
-        map.fitBounds(bounds, 56);
-        return;
-      }
-    }
-    map.setCenter(position);
-    map.setZoom(16);
+    map.panTo(position);
+    if (map.getZoom() < 15) map.setZoom(16);
   };
 
   useEffect(() => {
@@ -438,8 +565,11 @@ function AddressGeofenceMap({
           mapTypeControl: true,
           streetViewControl: false,
           fullscreenControl: true,
+          zoomControl: true,
+          draggable: true,
+          scrollwheel: true,
           gestureHandling: 'greedy',
-          disableDoubleClickZoom: true,
+          disableDoubleClickZoom: false,
         });
         mapRef.current = map;
 
@@ -466,11 +596,11 @@ function AddressGeofenceMap({
           ...SHAPE_STYLE,
           fillOpacity: 0.14,
           clickable: false,
-          visible: hasCoords && mode === 'circle',
+          visible: hasCoords && showCircle,
         });
         circleRef.current = circle;
 
-        if (savedPath.length >= 3 && mode !== 'circle') {
+        if (savedPath.length >= 3 && (shape === 'rectangle' || shape === 'polygon')) {
           drawPolygon(maps, map, savedPath);
         }
 
@@ -554,7 +684,7 @@ function AddressGeofenceMap({
           const hasTiles = Boolean(mapElRef.current?.querySelector('img, canvas'));
           if (!hasTiles) {
             setUseFallback(true);
-            setError('Live map tiles are unavailable here. Draw the geofence on the fallback map.');
+            setError('Live Google map tiles are unavailable here. Drag and zoom this street map of the selected location.');
           }
         }, 3500);
 
@@ -564,7 +694,7 @@ function AddressGeofenceMap({
       .catch((err) => {
         if (!cancelled) {
           setUseFallback(true);
-          setError(err?.message || 'Map unavailable. Draw the geofence on the fallback map.');
+          setError(err?.message || 'Map unavailable. Drag and zoom this street map of the selected location.');
         }
       });
 
@@ -601,33 +731,30 @@ function AddressGeofenceMap({
     const position = { lat: Number(lat), lng: Number(lng) };
     markerRef.current?.setVisible(true);
     markerRef.current?.setPosition(position);
-    const useCircle = mode === 'circle';
-    circleRef.current?.setVisible(useCircle);
+    circleRef.current?.setVisible(showCircle);
     circleRef.current?.setCenter(position);
-    if (!useCircle && savedPath.length >= 3) {
+    if ((shape === 'rectangle' || shape === 'polygon') && savedPath.length >= 3) {
       drawPolygon(maps, mapRef.current, savedPath);
     }
-    if (useCircle) clearOverlays();
+    if (shape === 'circle') clearOverlays();
     fitHome(maps, mapRef.current, position);
-  }, [ready, hasCoords, lat, lng, mode, useFallback]);
+  }, [ready, hasCoords, lat, lng, shape, showCircle, useFallback]);
 
   useEffect(() => {
     if (!ready || useFallback || !window.google?.maps || !mapRef.current) return;
-    if (mode === 'circle' || savedPath.length < 3 || polygonRef.current) return;
+    if ((shape !== 'rectangle' && shape !== 'polygon') || savedPath.length < 3 || polygonRef.current) return;
     drawPolygon(window.google.maps, mapRef.current, savedPath);
-  }, [ready, useFallback, mode, pathKey, savedPath.length]);
+  }, [ready, useFallback, shape, pathKey, savedPath.length]);
 
   useEffect(() => {
     if (!ready || useFallback || !circleRef.current || !mapRef.current || !hasCoords) return;
-    if (mode !== 'circle') return;
-    circleRef.current.setRadius(Math.max(50, Number(radiusMeters) || 500));
-    if (window.google?.maps) {
-      fitHome(window.google.maps, mapRef.current, {
-        lat: Number(lat),
-        lng: Number(lng),
-      });
+    if (!showCircle) {
+      circleRef.current.setVisible(false);
+      return;
     }
-  }, [ready, useFallback, radiusMeters, hasCoords, lat, lng, mode]);
+    circleRef.current.setVisible(true);
+    circleRef.current.setRadius(Math.max(50, Number(radiusMeters) || 500));
+  }, [ready, useFallback, radiusMeters, hasCoords, lat, lng, showCircle]);
 
   const finishPolygon = () => {
     const nextPath = [...draftPointsRef.current];
@@ -639,35 +766,41 @@ function AddressGeofenceMap({
     emitShape('polygon', nextPath);
   };
 
-  const resetToCircle = () => {
+  const resetToMove = () => {
     setDraft([]);
     rectStartRef.current = null;
     clearOverlays();
+    setTool('move');
     emitShape('circle', []);
   };
 
-  const selectMode = (nextMode) => {
+  const selectTool = (nextTool) => {
     setDraft([]);
-    if (nextMode === 'circle') {
+    setTool(nextTool);
+    if (nextTool === 'move') return;
+    if (nextTool === 'circle') {
       clearOverlays();
       emitShape('circle', []);
       return;
     }
-    emitShape(nextMode, savedPath.length >= 3 ? savedPath : []);
+    emitShape(nextTool, savedPath.length >= 3 ? savedPath : []);
   };
 
   const hint = !hasCoords
-    ? 'Map starts in Texas. Search an address or click the map to place the home pin, then draw a circle, rectangle, or polygon.'
-    : mode === 'circle'
-      ? 'Circle uses the radius around the home pin. Choose Rectangle or Polygon to draw the property outline.'
-      : mode === 'rectangle'
-        ? 'Drag on the map to draw a rectangle around the property.'
-        : 'Click the map to drop corners. Press Finish shape after 3 or more points.';
+    ? 'Search and select an address to open that location. Drag the map to move, and use + / − to zoom.'
+    : tool === 'move'
+      ? 'The selected home is pinned. Drag the map to look around. Choose Circle, Rectangle, or Polygon to draw the geofence.'
+      : tool === 'circle'
+        ? 'Circle uses the radius around the home pin. Drag the map to look around, and use + / − to zoom.'
+        : tool === 'rectangle'
+          ? 'Drag on the map to draw a rectangle around the property. Switch to Move to pan the map.'
+          : 'Click the map to drop corners. Press Finish shape after 3 or more points. Switch to Move to pan.';
 
   return (
     <div className={`overflow-hidden rounded-xl border border-slate-200 ${className}`}>
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-white px-3 py-2">
         {[
+          { id: 'move', label: 'Move' },
           { id: 'circle', label: 'Circle' },
           { id: 'rectangle', label: 'Rectangle' },
           { id: 'polygon', label: 'Polygon' },
@@ -675,9 +808,9 @@ function AddressGeofenceMap({
           <button
             key={option.id}
             type="button"
-            onClick={() => selectMode(option.id)}
+            onClick={() => selectTool(option.id)}
             className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
-              mode === option.id
+              tool === option.id
                 ? 'bg-primary text-white'
                 : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
             }`}
@@ -685,7 +818,7 @@ function AddressGeofenceMap({
             {option.label}
           </button>
         ))}
-        {mode === 'polygon' ? (
+        {tool === 'polygon' ? (
           <button
             type="button"
             disabled={draftPoints.length < 3}
@@ -697,22 +830,23 @@ function AddressGeofenceMap({
         ) : null}
         <button
           type="button"
-          onClick={resetToCircle}
+          onClick={resetToMove}
           className="ml-auto rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-50"
         >
-          Reset to circle
+          Clear fence
         </button>
       </div>
       <div className="relative">
         {useFallback ? (
-          <FallbackGeofenceCanvas
+          <FallbackGeofenceMap
             lat={lat}
             lng={lng}
             radiusMeters={radiusMeters}
-            shape={mode}
+            shape={shape || 'circle'}
             path={savedPath}
             draftPoints={draftPoints}
             height={height}
+            tool={tool}
             message={error}
             onLocationChange={onLocationChange}
             onShapeChange={onShapeChange}
@@ -725,13 +859,12 @@ function AddressGeofenceMap({
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-100/80">
                 <div className="flex flex-col items-center px-4 text-center">
                   <MapPinned size={22} className="text-primary" />
-                  <p className="mt-2 text-sm font-semibold text-slate-800">Texas</p>
-                  <p className="mt-1 text-xs text-slate-600">Loading the home map…</p>
+                  <p className="mt-2 text-sm font-semibold text-slate-800">Loading the home map…</p>
                 </div>
               </div>
             ) : null}
             <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-white/95 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm">
-              {hasCoords ? `Client home · ${mode}` : 'Texas · search an address or click to place the pin'}
+              {hasCoords ? 'Client home · drag the map to move' : 'Texas · search an address or click to place the pin'}
             </div>
           </>
         )}
