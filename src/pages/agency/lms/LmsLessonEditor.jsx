@@ -40,10 +40,18 @@ import LmsCertificateCanvas, {
   CERTIFICATE_THEMES,
 } from '../../../components/lms/LmsCertificateCanvas';
 import LmsTypedSignaturePicker from '../../../components/lms/LmsTypedSignaturePicker';
+import CourseReviewsDrawer from '../../../components/lms/CourseReviewsDrawer';
 
 const field =
   'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-primary/10';
 const labelCls = 'mb-1.5 block text-sm font-semibold text-slate-700';
+
+const plainTextFromHtml = (html) => {
+  const raw = String(html || '').trim();
+  if (!raw) return '';
+  const parsed = new DOMParser().parseFromString(raw, 'text/html');
+  return String(parsed.body.textContent || '').replace(/\s+/g, ' ').trim();
+};
 
 const CATEGORIES = ['Caregiver Training', 'Compliance', 'Clinical Skills', 'Soft Skills', 'Safety'];
 const LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
@@ -94,6 +102,7 @@ export default function LmsLessonEditor() {
   const [courseActionBusy, setCourseActionBusy] = useState(false);
   const [sigMode, setSigMode] = useState('type');
   const [coursePreviewOpen, setCoursePreviewOpen] = useState(false);
+  const [reviewsOpen, setReviewsOpen] = useState(false);
   const [coursePreviewIndex, setCoursePreviewIndex] = useState(0);
   const [dragLessonIndex, setDragLessonIndex] = useState(null);
   /** Insert-before index in the original list (0..length). Stable — list does not reshuffle while dragging. */
@@ -650,7 +659,9 @@ export default function LmsLessonEditor() {
         learningFormat: course.learningFormat,
         additionalInstructions: course.additionalInstructions,
         coverImageUrl: course.coverImageUrl,
-        learningObjectives: course.learningObjectives,
+        learningObjectives: Array.isArray(course.learningObjectives)
+          ? course.learningObjectives.map((item) => String(item || '').trim()).filter(Boolean)
+          : [],
         lessons: lessonsPayload,
         assessments: Array.isArray(course.assessments) && course.assessments.length
           ? course.assessments
@@ -1182,26 +1193,79 @@ export default function LmsLessonEditor() {
       </div>
 
       {tab === 'details' && (
-        <div className="max-w-3xl space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div>
-            <label className="mb-1.5 block text-sm font-semibold text-slate-700">Course Title</label>
-            <input className={field} value={course.title} onChange={(e) => setCourse({ ...course, title: e.target.value })} />
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
+          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">Course Title</label>
+              <input className={field} value={course.title} onChange={(e) => setCourse({ ...course, title: e.target.value })} />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">Description</label>
+              <textarea className={field} rows={4} value={course.description || ''} onChange={(e) => setCourse({ ...course, description: e.target.value })} />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">Learning objectives (one per line)</label>
+              <textarea
+                className={field}
+                rows={5}
+                value={(course.learningObjectives || []).join('\n')}
+                onChange={(e) => setCourse({
+                  ...course,
+                  learningObjectives: e.target.value.split('\n'),
+                })}
+              />
+            </div>
           </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-semibold text-slate-700">Description</label>
-            <textarea className={field} rows={4} value={course.description || ''} onChange={(e) => setCourse({ ...course, description: e.target.value })} />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-semibold text-slate-700">Learning objectives (one per line)</label>
-            <textarea
-              className={field}
-              rows={5}
-              value={(course.learningObjectives || []).join('\n')}
-              onChange={(e) => setCourse({
-                ...course,
-                learningObjectives: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean),
-              })}
-            />
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:sticky xl:top-4">
+            <div className="border-b border-slate-100 px-5 py-3.5">
+              <h3 className="text-sm font-bold text-slate-900">Course Preview</h3>
+              <p className="text-xs text-slate-500">Updates as you edit the course details and lessons.</p>
+            </div>
+            <div className="space-y-4 p-5">
+              <div>
+                <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">{course.category}</p>
+                <h4 className="mt-1 text-lg font-bold text-slate-900">{course.title || 'Untitled course'}</h4>
+                <p className="mt-1 text-xs text-slate-500">
+                  {course.durationLabel || `${course.durationMinutes || 0} min`} · {(course.lessons || []).length} lesson{(course.lessons || []).length === 1 ? '' : 's'}
+                </p>
+              </div>
+              <div>
+                <p className="text-sm font-bold text-slate-900">Course Description</p>
+                <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                  {String(course.description || '').trim() || 'Add a course description to see it here.'}
+                </p>
+              </div>
+              <div>
+                <p className="text-sm font-bold text-slate-900">Learning Objectives</p>
+                {(course.learningObjectives || []).map((item) => String(item || '').trim()).filter(Boolean).length ? (
+                  <ol className="mt-2 space-y-2">
+                    {(course.learningObjectives || []).map((item) => String(item || '').trim()).filter(Boolean).map((objective, index) => (
+                      <li key={`${index}-${objective}`} className="flex gap-2.5 text-sm text-slate-700">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-bold text-primary">
+                          {index + 1}
+                        </span>
+                        <span>{objective}</span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="mt-1 text-sm text-slate-400">No learning objectives yet.</p>
+                )}
+              </div>
+              <div>
+                <p className="text-sm font-bold text-slate-900">Lessons</p>
+                <ul className="mt-2 space-y-2">
+                  {(course.lessons || []).map((lesson, index) => (
+                    <li key={lesson.id || lesson._id || lesson.clientKey || index} className="rounded-xl border border-slate-100 px-3 py-2">
+                      <p className="text-sm font-semibold text-slate-900">{index + 1}. {lesson.title || `Lesson ${index + 1}`}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {plainTextFromHtml(lesson.description) || 'No lesson description yet.'}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -1783,6 +1847,13 @@ export default function LmsLessonEditor() {
                   : 'No ratings yet'}
               </strong>
             </p>
+            <button
+              type="button"
+              onClick={() => setReviewsOpen(true)}
+              className="mt-3 inline-flex items-center rounded-lg border border-amber-200 bg-white px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-50"
+            >
+              View review comments
+            </button>
           </div>
 
           <div>
@@ -3044,6 +3115,18 @@ export default function LmsLessonEditor() {
           </div>
         </div>
       ) : null}
+      <CourseReviewsDrawer
+        open={reviewsOpen}
+        course={course}
+        reviewsUrl={id ? API_ROUTES.AGENCY.LMS.REVIEWS(id) : ''}
+        removeUrl={id ? (enrollmentId) => API_ROUTES.AGENCY.LMS.REVIEW(id, enrollmentId) : null}
+        onClose={() => setReviewsOpen(false)}
+        onChanged={(data) => {
+          if (data?.course?.rating) {
+            setCourse((prev) => (prev ? { ...prev, rating: data.course.rating } : prev));
+          }
+        }}
+      />
     </div>
   );
 }

@@ -34,6 +34,13 @@ const label = 'mb-1.5 block text-[13px] font-semibold text-slate-700';
 const HERO =
   'https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?auto=format&fit=crop&w=1200&q=80';
 
+const plainTextFromHtml = (html) => {
+  const raw = String(html || '').trim();
+  if (!raw) return '';
+  const parsed = new DOMParser().parseFromString(raw, 'text/html');
+  return String(parsed.body.textContent || '').replace(/\s+/g, ' ').trim();
+};
+
 export default function LmsCourseBuilder() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -46,6 +53,7 @@ export default function LmsCourseBuilder() {
     level: 'Beginner',
     title: '',
     description: '',
+    learningObjectivesText: '',
     targetAudience: 'Caregiver',
     durationMinutes: 60,
     lessonCount: 3,
@@ -62,9 +70,50 @@ export default function LmsCourseBuilder() {
   });
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  const previewLessons = useMemo(() => preview?.lessons || [], [preview]);
-  const step = preview ? 2 : 1;
   const isManual = createMode === 'manual';
+  const formObjectives = useMemo(
+    () => String(form.learningObjectivesText || '').split('\n').map((line) => line.trim()).filter(Boolean),
+    [form.learningObjectivesText],
+  );
+  const durationLabel = DURATIONS.find((item) => item.value === Number(form.durationMinutes))?.label
+    || `${Number(form.durationMinutes) || 60} Minutes`;
+  const manualPreview = useMemo(() => {
+    const savedLessons = Array.isArray(preview?.lessons) ? preview.lessons : [];
+    const placeholderCount = Math.max(1, Number(form.lessonCount) || 1);
+    const lessons = savedLessons.length
+      ? savedLessons
+      : Array.from({ length: placeholderCount }, (_, index) => ({
+        title: `Lesson ${index + 1}`,
+        description: 'Lesson content is added in the editor.',
+        durationMinutes: Math.max(5, Math.round((Number(form.durationMinutes) || 60) / placeholderCount)),
+      }));
+    return {
+      ...(preview || {}),
+      title: String(form.title || '').trim() || 'Untitled course',
+      description: String(form.description || '').trim() || 'Add a course description to see it here.',
+      category: form.category,
+      durationLabel,
+      lessonCount: lessons.length,
+      learningObjectives: formObjectives,
+      lessons,
+    };
+  }, [durationLabel, form.category, form.description, form.durationMinutes, form.lessonCount, form.title, formObjectives, preview]);
+  const displayPreview = isManual ? manualPreview : preview;
+  const previewLessons = useMemo(() => displayPreview?.lessons || [], [displayPreview]);
+  const step = preview?.id ? 2 : 1;
+
+  const coursePayload = (useAi) => {
+    const title = String(form.title || '').trim();
+    return {
+      ...form,
+      title,
+      useAi: Boolean(useAi),
+      assessmentRequired: Boolean(form.assessmentRequired),
+      durationMinutes: Number(form.durationMinutes),
+      lessonCount: Number(form.lessonCount),
+      learningObjectives: formObjectives,
+    };
+  };
 
   const createCourseDraft = async ({ useAi }) => {
     const title = String(form.title || '').trim();
@@ -72,14 +121,21 @@ export default function LmsCourseBuilder() {
       toast.error('Enter a course title');
       return null;
     }
-    const response = await axiosInstance.post(API_ROUTES.AGENCY.LMS.COURSES, {
-      ...form,
-      title,
-      useAi: Boolean(useAi),
-      assessmentRequired: Boolean(form.assessmentRequired),
-      durationMinutes: Number(form.durationMinutes),
-      lessonCount: Number(form.lessonCount),
-    });
+    if (!useAi && preview?.id) {
+      const response = await axiosInstance.put(API_ROUTES.AGENCY.LMS.COURSE(preview.id), {
+        title,
+        description: form.description,
+        category: form.category,
+        level: form.level,
+        targetAudience: form.targetAudience,
+        durationMinutes: Number(form.durationMinutes),
+        learningFormat: form.learningFormat,
+        assessmentRequired: Boolean(form.assessmentRequired),
+        learningObjectives: formObjectives,
+      });
+      return response.data?.data || null;
+    }
+    const response = await axiosInstance.post(API_ROUTES.AGENCY.LMS.COURSES, coursePayload(useAi));
     return response.data?.data || null;
   };
 
@@ -102,10 +158,13 @@ export default function LmsCourseBuilder() {
     e.preventDefault();
     setSaving(true);
     try {
+      const updating = Boolean(preview?.id);
       const data = await createCourseDraft({ useAi: false });
       if (!data?.id) return;
-      toast.success('Blank course draft created — add lessons in the editor');
-      navigate(ROUTES.AGENCY_LMS_COURSE_LESSONS.replace(':id', data.id));
+      setPreview(data);
+      toast.success(updating
+        ? 'Course details saved — preview updated'
+        : 'Course draft created — preview is ready. Add lessons in the editor when you are ready.');
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to create course');
     } finally {
@@ -144,7 +203,7 @@ export default function LmsCourseBuilder() {
           </h1>
           <p className="mt-1 text-sm text-slate-500">
             {isManual
-              ? 'Start from a blank draft, then add your own lessons, video, or reading content.'
+              ? 'Fill in the course details and watch the preview update, then add lessons in the editor.'
               : 'Create professional healthcare training courses in minutes with AI.'}
           </p>
         </div>
@@ -255,9 +314,21 @@ export default function LmsCourseBuilder() {
                   rows={3}
                   value={form.description}
                   onChange={set('description')}
-                  placeholder={isManual ? 'Optional — you can finish this in the editor' : 'Course description'}
+                  placeholder={isManual ? 'Shown in the live preview' : 'Course description'}
                 />
               </div>
+              {isManual ? (
+                <div>
+                  <label className={label}>Learning objectives <span className="font-normal text-slate-400">(one per line)</span></label>
+                  <textarea
+                    className={field}
+                    rows={4}
+                    value={form.learningObjectivesText}
+                    onChange={set('learningObjectivesText')}
+                    placeholder={'Identify infection risks\nApply hand hygiene\nReport incidents correctly'}
+                  />
+                </div>
+              ) : null}
               <div>
                 <label className={label}>Target Audience / Job Role</label>
                 <select className={field} value={form.targetAudience} onChange={set('targetAudience')}>
@@ -287,6 +358,7 @@ export default function LmsCourseBuilder() {
                   <select
                     className={field}
                     value={form.lessonCount}
+                    disabled={Boolean(isManual && preview?.id)}
                     onChange={(e) => setForm((f) => ({ ...f, lessonCount: Number(e.target.value) }))}
                   >
                     {LESSON_COUNTS.map((n) => <option key={n} value={n}>{n} Lesson{n === 1 ? '' : 's'}</option>)}
@@ -327,7 +399,7 @@ export default function LmsCourseBuilder() {
             {isManual ? (
               <section className="space-y-3.5 border-t border-slate-100 pt-5">
                 <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
-                  Creates a draft with empty lesson placeholders. You add video or 500+ word reading content in the lesson editor.
+                  The preview updates as you type. Save the draft, then add video or reading content in the lesson editor.
                 </div>
                 <button
                   type="submit"
@@ -335,8 +407,17 @@ export default function LmsCourseBuilder() {
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-primary-hover disabled:opacity-60"
                 >
                   {saving ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
-                  Create blank course
+                  {preview?.id ? 'Save course details' : 'Create course draft'}
                 </button>
+                {preview?.id ? (
+                  <button
+                    type="button"
+                    onClick={openEditor}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Edit3 size={16} /> Add or edit lessons
+                  </button>
+                ) : null}
               </section>
             ) : (
               <section className="space-y-3.5 border-t border-slate-100 pt-5">
@@ -388,28 +469,28 @@ export default function LmsCourseBuilder() {
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Course Preview</h2>
-              <p className="text-xs text-slate-500">Live draft after generation</p>
+              <p className="text-xs text-slate-500">
+                {isManual ? 'Updates as you add or edit course details' : 'Live draft after generation'}
+              </p>
             </div>
             <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
-              preview ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200' : 'bg-slate-100 text-slate-500'
+              displayPreview && (isManual || preview) ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200' : 'bg-slate-100 text-slate-500'
             }`}
             >
-              {preview ? 'Draft' : 'Waiting'}
+              {preview?.id ? 'Draft' : isManual ? 'Live' : 'Waiting'}
             </span>
           </div>
 
-          {!preview ? (
+          {!displayPreview ? (
             <div className="flex flex-col items-center justify-center px-6 py-24 text-center">
               <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 text-primary">
                 {isManual ? <FileText size={28} /> : <Sparkles size={28} />}
               </div>
               <p className="mt-4 text-sm font-semibold text-slate-800">
-                {isManual ? 'Manual courses open in the editor' : 'Your course preview will appear here'}
+                Your course preview will appear here
               </p>
               <p className="mt-1 max-w-xs text-xs text-slate-500">
-                {isManual
-                  ? 'Enter a title and click Create blank course to start editing lessons yourself.'
-                  : 'Fill in course details and click Generate Course with AI to see the draft.'}
+                Fill in course details and click Generate Course with AI to see the draft.
               </p>
             </div>
           ) : (
@@ -419,11 +500,11 @@ export default function LmsCourseBuilder() {
                   <img src={HERO} alt="" className="h-full w-full object-cover" />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-900/70 via-slate-900/20 to-transparent" />
                   <div className="absolute right-0 bottom-0 left-0 p-4 text-white">
-                    <p className="text-[11px] font-semibold tracking-wide text-white/80 uppercase">{preview.category}</p>
-                    <h3 className="mt-0.5 text-lg font-bold leading-snug">{preview.title}</h3>
+                    <p className="text-[11px] font-semibold tracking-wide text-white/80 uppercase">{displayPreview.category}</p>
+                    <h3 className="mt-0.5 text-lg font-bold leading-snug">{displayPreview.title}</h3>
                     <div className="mt-2 flex flex-wrap gap-3 text-xs text-white/90">
-                      <span className="inline-flex items-center gap-1"><Clock3 size={12} />{preview.durationLabel}</span>
-                      <span className="inline-flex items-center gap-1"><ListOrdered size={12} />{preview.lessonCount} lessons</span>
+                      <span className="inline-flex items-center gap-1"><Clock3 size={12} />{displayPreview.durationLabel}</span>
+                      <span className="inline-flex items-center gap-1"><ListOrdered size={12} />{displayPreview.lessonCount} lessons</span>
                     </div>
                   </div>
                 </div>
@@ -432,29 +513,33 @@ export default function LmsCourseBuilder() {
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
                   <h4 className="text-sm font-bold text-slate-900">Course Description</h4>
-                  <button type="button" onClick={openEditor} className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
-                    <Edit3 size={12} /> Edit Description
-                  </button>
+                  {preview?.id ? (
+                    <button type="button" onClick={openEditor} className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
+                      <Edit3 size={12} /> Edit Description
+                    </button>
+                  ) : null}
                 </div>
-                <p className="text-sm leading-relaxed text-slate-600">{preview.description}</p>
+                <p className="text-sm leading-relaxed text-slate-600">{displayPreview.description}</p>
               </div>
 
               <div>
                 <h4 className="mb-2 text-sm font-bold text-slate-900">Learning Objectives</h4>
                 <ol className="space-y-2">
-                  {(preview.learningObjectives || []).map((obj, i) => (
-                    <li key={obj} className="flex gap-2.5 text-sm text-slate-700">
+                  {(displayPreview.learningObjectives || []).length ? (displayPreview.learningObjectives || []).map((obj, i) => (
+                    <li key={`${i}-${obj}`} className="flex gap-2.5 text-sm text-slate-700">
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-bold text-primary">
                         {i + 1}
                       </span>
                       <span className="leading-snug">{obj}</span>
                     </li>
-                  ))}
+                  )) : (
+                    <p className="text-sm text-slate-400">No learning objectives yet.</p>
+                  )}
                 </ol>
               </div>
 
               <div>
-                <h4 className="mb-2 text-sm font-bold text-slate-900">Generated Lesson Plans</h4>
+                <h4 className="mb-2 text-sm font-bold text-slate-900">{isManual ? 'Lesson plans' : 'Generated Lesson Plans'}</h4>
                 <div className="overflow-hidden rounded-xl border border-slate-200">
                   <div className="grid grid-cols-[1fr_auto] gap-2 bg-slate-50 px-3 py-2 text-[10px] font-bold tracking-wide text-slate-400 uppercase">
                     <span>Lesson</span>
@@ -467,7 +552,7 @@ export default function LmsCourseBuilder() {
                           {index + 1}. {lesson.title}
                         </p>
                         <p className="mt-0.5 text-xs text-slate-500">
-                          {lesson.description || (lesson.keyTopics || []).slice(0, 3).join(', ')}
+                          {plainTextFromHtml(lesson.description) || (lesson.keyTopics || []).slice(0, 3).join(', ')}
                         </p>
                       </div>
                       <span className="pt-0.5 text-xs font-semibold whitespace-nowrap text-slate-400">
@@ -482,14 +567,16 @@ export default function LmsCourseBuilder() {
                 <button
                   type="button"
                   onClick={openEditor}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  disabled={!preview?.id}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
                   <Edit3 size={14} /> Edit Course
                 </button>
                 <button
                   type="button"
                   onClick={publishNow}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-hover"
+                  disabled={!preview?.id}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-hover disabled:opacity-50"
                 >
                   Publish Course
                 </button>

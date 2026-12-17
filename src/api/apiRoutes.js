@@ -148,6 +148,7 @@ const API_ROUTES = {
     LMS: {
       OVERVIEW: '/admin/lms/overview',
       COURSES: '/admin/lms/courses',
+      COURSE_REVIEWS: (id) => `/admin/lms/courses/${id}/reviews`,
       ENROLLMENTS: '/admin/lms/enrollments',
       CERTIFICATES: '/admin/lms/certificates',
     },
@@ -338,6 +339,8 @@ const API_ROUTES = {
       COURSE: (id) => `/agency/lms/courses/${id}`,
       PUBLISH: (id) => `/agency/lms/courses/${id}/publish`,
       ENROLLMENTS: (id) => `/agency/lms/courses/${id}/enrollments`,
+      REVIEWS: (id) => `/agency/lms/courses/${id}/reviews`,
+      REVIEW: (id, enrollmentId) => `/agency/lms/courses/${id}/reviews/${enrollmentId}`,
       SIGN_CERTIFICATE: (id) => `/agency/lms/courses/${id}/certificates/sign`,
       LESSON_COVER: (id) => `/agency/lms/courses/${id}/lesson-cover`,
       LESSON_DOCUMENT: (id) => `/agency/lms/courses/${id}/lesson-document`,

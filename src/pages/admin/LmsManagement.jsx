@@ -24,6 +24,7 @@ import { ROUTES } from '../../routes/routes';
 import AgencyStatusBadge from '../../components/ui/AgencyStatusBadge';
 import axiosInstance from '../../api/axiosInstance';
 import API_ROUTES from '../../api/apiRoutes';
+import CourseReviewsDrawer from '../../components/lms/CourseReviewsDrawer';
 
 const TABS = [
   { key: 'access', label: 'Agency access' },
@@ -157,6 +158,7 @@ export default function LmsManagement() {
   const [stats, setStats] = useState(EMPTY_STATS);
   const [agencyMetrics, setAgencyMetrics] = useState({});
   const [overviewLoading, setOverviewLoading] = useState(true);
+  const [reviewsCourse, setReviewsCourse] = useState(null);
 
   const [courseSearch, setCourseSearch] = useState('');
   const [courseStatus, setCourseStatus] = useState('');
@@ -642,9 +644,15 @@ export default function LmsManagement() {
                   </td>
                   <td className="px-4 py-3 text-slate-700">{course.lessonCount}</td>
                   <td className="px-4 py-3 text-slate-700">
-                    {course.ratingCount > 0
-                      ? `${course.ratingAverage.toFixed(1)} (${course.ratingCount})`
-                      : '—'}
+                    <button
+                      type="button"
+                      onClick={() => setReviewsCourse(course)}
+                      className="font-semibold text-amber-700 hover:underline"
+                    >
+                      {course.ratingCount > 0
+                        ? `${course.ratingAverage.toFixed(1)} (${course.ratingCount}) · View`
+                        : 'View reviews'}
+                    </button>
                   </td>
                   <td className="px-4 py-3 text-slate-500">{formatDate(course.updatedAt)}</td>
                 </tr>
@@ -842,6 +850,12 @@ export default function LmsManagement() {
           <Pagination page={certPage} totalPages={certTotalPages} total={certTotal} onPage={setCertPage} />
         </div>
       )}
+      <CourseReviewsDrawer
+        open={Boolean(reviewsCourse)}
+        course={reviewsCourse}
+        reviewsUrl={reviewsCourse ? API_ROUTES.ADMIN.LMS.COURSE_REVIEWS(reviewsCourse.id) : ''}
+        onClose={() => setReviewsCourse(null)}
+      />
     </div>
   );
 }

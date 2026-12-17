@@ -27,6 +27,12 @@ import LmsCertificateCanvas from '../../../components/lms/LmsCertificateCanvas';
 import { getYouTubeVideoId } from '../../../utils/videoEmbed';
 import { isVideoWatched, markVideoWatched } from '../../../utils/lmsVideoProgress';
 
+function lessonPreviewUrl(url) {
+  const value = String(url || '').trim();
+  if (!value || /unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(value)) return '';
+  return value;
+}
+
 export default function LmsCoursePlayer() {
   const { id } = useParams();
   const [payload, setPayload] = useState(null);
@@ -907,7 +913,13 @@ export default function LmsCoursePlayer() {
                     active ? 'bg-primary/10 text-primary' : locked ? 'opacity-60 hover:bg-amber-50' : 'hover:bg-slate-50'
                   }`}
                 >
-                  {done ? <CheckCircle2 size={15} className="mt-0.5 text-emerald-600" />
+                  {lessonPreviewUrl(l.coverImageUrl) ? (
+                    <img
+                      src={lessonPreviewUrl(l.coverImageUrl)}
+                      alt=""
+                      className="h-10 w-14 shrink-0 rounded-md object-cover"
+                    />
+                  ) : done ? <CheckCircle2 size={15} className="mt-0.5 text-emerald-600" />
                     : locked ? <Lock size={15} className="mt-0.5 text-slate-400" />
                       : active ? <Play size={15} className="mt-0.5" />
                         : <Circle size={15} className="mt-0.5 text-slate-300" />}

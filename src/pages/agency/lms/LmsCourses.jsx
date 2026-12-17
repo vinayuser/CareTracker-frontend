@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Archive,
   ArchiveRestore,
   BookOpen,
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   Clock3,
   GraduationCap,
   ListOrdered,
@@ -20,6 +22,7 @@ import { toast } from 'react-toastify';
 import axiosInstance from '../../../api/axiosInstance';
 import API_ROUTES from '../../../api/apiRoutes';
 import { ROUTES } from '../../../routes/routes';
+import CourseReviewsDrawer from '../../../components/lms/CourseReviewsDrawer';
 
 function formatCreatedDate(value) {
   if (!value) return '';
@@ -51,6 +54,20 @@ function courseCoverOf(course, index = 0) {
   return lessonCover || direct || COVERS[index % COVERS.length];
 }
 
+const PAGE_SIZE = 9;
+
+function pageNumbers(current, total) {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) pages.push('…');
+  for (let i = start; i <= end; i += 1) pages.push(i);
+  if (end < total - 1) pages.push('…');
+  pages.push(total);
+  return pages;
+}
+
 function StatusPill({ status }) {
   const styles = {
     Draft: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200',
@@ -70,25 +87,63 @@ export default function LmsCourses() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('All');
   const [busyId, setBusyId] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [from, setFrom] = useState(0);
+  const [to, setTo] = useState(0);
+  const [reviewsCourse, setReviewsCourse] = useState(null);
 
-  const load = async () => {
+  const load = async (nextPage = page) => {
     setLoading(true);
     try {
       const params = new URLSearchParams();
+      params.set('page', String(nextPage));
+      params.set('limit', String(PAGE_SIZE));
       if (status !== 'All') params.set('status', status);
       if (search.trim()) params.set('search', search.trim());
-      const qs = params.toString();
-      const url = qs ? `${API_ROUTES.AGENCY.LMS.COURSES}?${qs}` : API_ROUTES.AGENCY.LMS.COURSES;
-      const response = await axiosInstance.get(url);
-      setCourses(response.data?.data || []);
+      const response = await axiosInstance.get(`${API_ROUTES.AGENCY.LMS.COURSES}?${params.toString()}`);
+      const data = response.data?.data || {};
+      const items = Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : []);
+      const nextTotal = Number(data.total);
+      setCourses(items);
+      setTotal(Number.isFinite(nextTotal) ? nextTotal : items.length);
+      setTotalPages(Math.max(1, Number(data.totalPages) || 1));
+      setFrom(Number(data.from) || (items.length ? 1 : 0));
+      setTo(Number(data.to) || items.length);
+      const resolvedPage = Math.max(1, Number(data.page) || nextPage);
+      if (resolvedPage !== nextPage) setPage(resolvedPage);
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to load courses');
+      setCourses([]);
+      setTotal(0);
+      setTotalPages(1);
+      setFrom(0);
+      setTo(0);
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => { load(); }, [status]);
+  useEffect(() => {
+    load(page);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, page]);
+
+  const pages = useMemo(() => pageNumbers(page, totalPages), [page, totalPages]);
+
+  const runSearch = () => {
+    if (page !== 1) setPage(1);
+    else load(1);
+  };
+
+  const refreshAfterChange = async () => {
+    if (page > 1 && courses.length <= 1) {
+      setPage((current) => Math.max(1, current - 1));
+      return;
+    }
+    await load(page);
+  };
 
   const setCourseStatus = async (course, nextStatus) => {
     const courseId = course?.id || course?._id;
@@ -99,7 +154,7 @@ export default function LmsCourses() {
         status: nextStatus,
       });
       toast.success(nextStatus === 'Archived' ? 'Course archived' : 'Course restored to draft');
-      await load();
+      await refreshAfterChange();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to update course');
     } finally {
@@ -118,7 +173,7 @@ export default function LmsCourses() {
     try {
       await axiosInstance.delete(API_ROUTES.AGENCY.LMS.COURSE(courseId));
       toast.success('Course deleted');
-      await load();
+      await refreshAfterChange();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to delete course');
     } finally {
@@ -163,14 +218,17 @@ export default function LmsCourses() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && load()}
+              onKeyDown={(e) => e.key === 'Enter' && runSearch()}
               placeholder="Search courses, employees, or reports…"
               className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pr-3 pl-9 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-primary/10"
             />
           </div>
           <select
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setPage(1);
+            }}
             className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary"
           >
             <option value="All">All statuses</option>
@@ -180,7 +238,7 @@ export default function LmsCourses() {
           </select>
           <button
             type="button"
-            onClick={load}
+            onClick={runSearch}
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
           >
             Search
@@ -202,7 +260,19 @@ export default function LmsCourses() {
 
       {loading ? (
         <p className="text-sm text-slate-500">Loading courses…</p>
-      ) : courses.length === 0 ? (
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold text-slate-800">
+              {total} course{total === 1 ? '' : 's'}
+            </p>
+            {total > 0 ? (
+              <p className="text-sm text-slate-500">
+                Showing {from}–{to} of {total}
+              </p>
+            ) : null}
+          </div>
+      {courses.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-6 py-20 text-center shadow-sm">
           <BookOpen className="mx-auto text-slate-300" size={36} />
           <h3 className="mt-3 text-base font-bold text-slate-900">No courses yet</h3>
@@ -223,7 +293,8 @@ export default function LmsCourses() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {courses.map((course, index) => (
             <article key={course.id} className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
               <div className="relative h-36 overflow-hidden">
@@ -256,12 +327,16 @@ export default function LmsCourses() {
                   <span className={`font-bold ${course.pricing?.isPaid ? 'text-primary' : 'text-emerald-700'}`}>
                     {course.priceLabel || 'Free'}
                   </span>
-                  <span className="inline-flex items-center gap-1 text-amber-600">
+                  <button
+                    type="button"
+                    onClick={() => setReviewsCourse(course)}
+                    className="inline-flex items-center gap-1 font-semibold text-amber-700 hover:underline"
+                  >
                     <Star size={12} className={course.rating?.count ? 'fill-amber-400 text-amber-400' : ''} />
                     {course.rating?.count
-                      ? `${Number(course.rating.average || 0).toFixed(1)} (${course.rating.count})`
-                      : 'No ratings'}
-                  </span>
+                      ? `${Number(course.rating.average || 0).toFixed(1)} (${course.rating.count}) · View reviews`
+                      : 'View reviews'}
+                  </button>
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Link
@@ -276,6 +351,13 @@ export default function LmsCourses() {
                   >
                     <Users size={12} /> Enrollments
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => setReviewsCourse(course)}
+                    className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                  >
+                    Reviews
+                  </button>
                   {course.status === 'Archived' ? (
                     <button
                       type="button"
@@ -316,8 +398,64 @@ export default function LmsCourses() {
               </div>
             </article>
           ))}
+          </div>
+          {totalPages > 1 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+              <p className="text-sm text-slate-500">
+                Page {page} of {totalPages}
+              </p>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={page <= 1 || loading}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                  aria-label="Previous page"
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                {pages.map((item, idx) => (
+                  item === '…' ? (
+                    <span key={`ellipsis-${idx}`} className="px-1 text-sm text-slate-400">…</span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setPage(item)}
+                      className={`min-w-8 rounded-lg px-2 py-1 text-sm font-medium ${
+                        item === page ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                ))}
+                <button
+                  type="button"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                  aria-label="Next page"
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </>
+      )}
         </div>
       )}
+      <CourseReviewsDrawer
+        open={Boolean(reviewsCourse)}
+        course={reviewsCourse}
+        reviewsUrl={reviewsCourse ? API_ROUTES.AGENCY.LMS.REVIEWS(reviewsCourse.id) : ''}
+        removeUrl={reviewsCourse
+          ? (enrollmentId) => API_ROUTES.AGENCY.LMS.REVIEW(reviewsCourse.id, enrollmentId)
+          : null}
+        onClose={() => setReviewsCourse(null)}
+        onChanged={() => load(page)}
+      />
     </div>
   );
 }

@@ -14,6 +14,7 @@ import axiosInstance from '../../../api/axiosInstance';
 import API_ROUTES from '../../../api/apiRoutes';
 import { ROUTES } from '../../../routes/routes';
 import LmsCertificateCanvas from '../../../components/lms/LmsCertificateCanvas';
+import CourseReviewsDrawer from '../../../components/lms/CourseReviewsDrawer';
 
 const HERO =
   'https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?auto=format&fit=crop&w=400&q=70';
@@ -74,6 +75,7 @@ export default function LmsCourseEnrollments() {
   const [tab, setTab] = useState('enrolled');
   const [waivePayment, setWaivePayment] = useState(false);
   const [historyEnrollment, setHistoryEnrollment] = useState(null);
+  const [reviewsOpen, setReviewsOpen] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -276,6 +278,13 @@ export default function LmsCourseEnrollments() {
             >
               View Course Details
             </Link>
+            <button
+              type="button"
+              onClick={() => setReviewsOpen(true)}
+              className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm font-bold text-amber-800 hover:bg-amber-100"
+            >
+              Reviews{course?.rating?.count ? ` (${course.rating.count})` : ''}
+            </button>
             {missingSignatureCount > 0 && hasCourseSignature ? (
               <button
                 type="button"
@@ -361,13 +370,14 @@ export default function LmsCourseEnrollments() {
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Assessment</th>
                   <th className="px-4 py-3">Certificate</th>
+                  <th className="px-4 py-3">Review</th>
                   <th className="px-4 py-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-14 text-center text-sm text-slate-500">
+                    <td colSpan={7} className="px-4 py-14 text-center text-sm text-slate-500">
                       No candidates in this list yet.
                     </td>
                   </tr>
@@ -480,6 +490,24 @@ export default function LmsCourseEnrollments() {
                               : row.certificateStatus === 'NotAvailable' ? 'Not offered'
                                 : 'Not ready'}
                       </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      {row.ratingStars ? (
+                        <button
+                          type="button"
+                          onClick={() => setReviewsOpen(true)}
+                          className="max-w-[180px] text-left"
+                        >
+                          <span className="block text-xs font-bold text-amber-700">
+                            {row.ratingStars} / 5
+                          </span>
+                          <span className="mt-0.5 line-clamp-2 text-[11px] text-slate-500">
+                            {String(row.ratingComment || '').trim() || 'No comment'}
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-400">Not rated</span>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       {row.certificateStatus === 'Pending'
@@ -725,6 +753,14 @@ export default function LmsCourseEnrollments() {
           </div>
         </div>
       ) : null}
+      <CourseReviewsDrawer
+        open={reviewsOpen}
+        course={course}
+        reviewsUrl={id ? API_ROUTES.AGENCY.LMS.REVIEWS(id) : ''}
+        removeUrl={id ? (enrollmentId) => API_ROUTES.AGENCY.LMS.REVIEW(id, enrollmentId) : null}
+        onClose={() => setReviewsOpen(false)}
+        onChanged={() => load()}
+      />
     </div>
   );
 }

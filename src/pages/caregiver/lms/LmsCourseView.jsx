@@ -20,6 +20,12 @@ import { htmlToPlainText } from '../../../components/lms/LmsRichTextEditor';
 const COVER =
   'https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?auto=format&fit=crop&w=1200&q=70';
 
+function lessonPreviewUrl(url) {
+  const value = String(url || '').trim();
+  if (!value || /unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(value)) return '';
+  return value;
+}
+
 export default function LmsCourseView() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -222,13 +228,25 @@ export default function LmsCourseView() {
                     .slice(0, index + 1)
                     .filter((row) => (row.type || 'lesson') === 'lesson').length;
 
+                  const previewUrl = lessonPreviewUrl(item.coverImageUrl);
+
                   return (
                     <div key={item.id || index} className="flex items-start gap-3 px-3.5 py-3">
-                      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[11px] font-bold text-gray-600">
-                        {lessonNumber}
-                      </span>
+                      {previewUrl ? (
+                        <img
+                          src={previewUrl}
+                          alt=""
+                          className="h-14 w-20 shrink-0 rounded-lg object-cover"
+                        />
+                      ) : (
+                        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[11px] font-bold text-gray-600">
+                          {lessonNumber}
+                        </span>
+                      )}
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-gray-900">{item.title}</p>
+                        <p className="text-sm font-semibold text-gray-900">
+                          {previewUrl ? `${lessonNumber}. ` : ''}{item.title}
+                        </p>
                         {item.description ? (
                           <p className="mt-0.5 line-clamp-1 text-xs text-gray-500">
                             {htmlToPlainText(item.description)}
