@@ -39,10 +39,9 @@ export default function ClientCarePlanDetail() {
 
   useEffect(() => {
     if (!selectedPlan) return;
-    const next = carePlanToForm(selectedPlan, selectedPlan.client || null);
+    const next = carePlanToForm(selectedPlan);
     const clientRep = next.formData?.signatures?.clientRep || {};
-    const clientName = selectedPlan.client?.fullName
-      || next.formData?.clientInfo?.clientName
+    const clientName = next.formData?.clientInfo?.clientName
       || authUser?.fullName
       || '';
     if (!hasSignatureInk(clientRep.signature)) {

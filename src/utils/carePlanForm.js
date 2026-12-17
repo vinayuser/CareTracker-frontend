@@ -308,7 +308,7 @@ export function carePlanToForm(plan, client = null) {
     reviewDate: plan.reviewDate || formatDisplayDate(new Date(Date.now() + 30 * 86400000)),
     status: plan.status || 'Active',
     planCode: plan.planCode || '',
-    clientPhoto: clientPhotoFrom(client) || clientPhotoFrom(plan.client),
+    clientPhoto: clientPhotoFrom(client) || clientPhotoFrom(plan.client) || plan.clientPhoto || '',
     formData: merged,
   };
 }
