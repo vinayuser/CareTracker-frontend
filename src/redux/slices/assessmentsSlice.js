@@ -23,6 +23,14 @@ function slimListItem(item) {
     recommendedWeeklyHours: item.recommendedWeeklyHours
       ?? formData?.carePlanSummary?.recommendedWeeklyHours
       ?? 0,
+    startOfCareDate: item.startOfCareDate
+      || formData?.carePlanSummary?.startOfCareDate
+      || formData?.forms?.['110']?.startOfCareDate
+      || '',
+    requestedServices: item.requestedServices
+      || formData?.requestedServices
+      || formData?.forms?.['110']?.requestedServices
+      || [],
   };
 }
 

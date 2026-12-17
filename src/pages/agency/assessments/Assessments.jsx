@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link } from 'react-router-dom';
-import { Plus, Search, Pencil, Trash2, ClipboardList, FileText, UserCheck, DollarSign, Download, Save, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Search, Pencil, Trash2, ClipboardList, FileText, UserCheck, DollarSign, Download, Save, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import AgencyKpiCard from '../../../components/agency/dashboard/AgencyKpiCard';
 import AssessmentFormsDownloadModal from '../../../components/agency/assessments/AssessmentFormsDownloadModal';
 import ActionIconButton from '../../../components/ui/ActionIconButton';
@@ -18,6 +18,14 @@ import { ROUTES } from '../../../routes/routes';
 import { confirmAlert } from '../../../utils/swal';
 import { AssessorDetailCell } from '../../../components/ui/AssessorPhotoUpload';
 import useSubmitLock from '../../../hooks/useSubmitLock';
+import {
+  QUOTE_PERIOD_OPTIONS,
+  buildQuoteEstimate,
+  formatQuoteDate,
+  formatQuoteMoney,
+  monthValueFromDate,
+  todayIsoDate,
+} from '../../../utils/quoteEstimate';
 
 const PAGE_SIZE = 10;
 
@@ -68,44 +76,190 @@ function FormsProgressCell({ packetProgress }) {
 function QuoteModal({ open, onClose, onSubmit, loading, defaults, isEdit }) {
   const [hourlyRate, setHourlyRate] = useState('35');
   const [weeklyHours, setWeeklyHours] = useState('20');
+  const [periodType, setPeriodType] = useState('month');
+  const [startDate, setStartDate] = useState(todayIsoDate());
+  const [endDate, setEndDate] = useState(todayIsoDate());
+  const [month, setMonth] = useState(monthValueFromDate(todayIsoDate()));
+  const [estimateTouched, setEstimateTouched] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    const nextStart = defaults?.quoteStartDate || defaults?.startOfCareDate || todayIsoDate();
     setHourlyRate(String(defaults?.hourlyRate ?? 35));
     setWeeklyHours(String(defaults?.weeklyHours ?? 20));
-  }, [open, defaults?.hourlyRate, defaults?.weeklyHours]);
+    setPeriodType(defaults?.quotePeriodType || 'month');
+    setStartDate(nextStart);
+    setEndDate(defaults?.quoteEndDate || nextStart);
+    setMonth(monthValueFromDate(nextStart));
+    setEstimateTouched(false);
+  }, [open, defaults]);
 
   if (!open) return null;
-  const monthly = Math.round(Number(weeklyHours || 0) * Number(hourlyRate || 0) * 4.33 * 100) / 100;
+
+  const estimate = buildQuoteEstimate({
+    hourlyRate,
+    weeklyHours,
+    periodType,
+    startDate,
+    endDate,
+    month,
+  });
+  const legacyQuote = Boolean(isEdit && defaults?.legacyQuote);
+  const preserveSavedQuote = legacyQuote
+    && !estimateTouched
+    && Number(hourlyRate) === Number(defaults?.hourlyRate ?? 35)
+    && Number(weeklyHours) === Number(defaults?.weeklyHours ?? 20);
+  const savedTotal = Number(defaults?.quotedMonthlyPrice || 0);
+  const quoteTotal = preserveSavedQuote ? savedTotal : estimate.estimatedTotal;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-        <h3 className="text-lg font-semibold text-gray-900">{isEdit ? 'Update Care Plan Quote' : 'Generate Care Plan Quote'}</h3>
-        <p className="mt-1 text-sm text-gray-500">
-          {isEdit ? 'Update pricing and resend the quote email to the client and agency owner.' : 'Price the recommended care plan for the client to review.'}
-        </p>
-        <div className="mt-5 space-y-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 sm:p-6">
+      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+        <div className="flex items-start justify-between gap-4 border-b border-gray-100 px-6 py-5">
           <div>
-            <label className="mb-1 block text-sm font-medium text-gray-700">Hourly rate ($)</label>
-            <input type="number" min="0" value={hourlyRate} onChange={(e) => setHourlyRate(e.target.value)} className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm" />
+            <h3 className="text-xl font-semibold text-gray-900">{isEdit ? 'Update Care Plan Quote' : 'Generate Care Plan Quote'}</h3>
+            <p className="mt-1 text-sm text-gray-500">
+              {isEdit ? 'Review the detailed estimate, then resend the quote email to the client and agency owner.' : 'Build a detailed estimate for the recommended care plan.'}
+            </p>
           </div>
-          <div>
-            <label className="mb-1 block text-sm font-medium text-gray-700">Weekly hours</label>
-            <input type="number" min="0" value={weeklyHours} onChange={(e) => setWeeklyHours(e.target.value)} className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm" />
-          </div>
-          <div className="rounded-xl bg-primary/5 px-4 py-3 text-sm text-gray-800">
-            Estimated monthly quote: <strong>${monthly.toLocaleString()}</strong>
+          <button type="button" onClick={onClose} disabled={loading} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700" aria-label="Close quote">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
+            <div className="space-y-5">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-gray-700">Hourly rate ($)</label>
+                  <input type="number" min="0" value={hourlyRate} onChange={(e) => { setHourlyRate(e.target.value); setEstimateTouched(true); }} className="w-full rounded-xl border border-gray-200 px-3.5 py-3 text-base" />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-gray-700">Weekly hours</label>
+                  <input type="number" min="0" value={weeklyHours} onChange={(e) => { setWeeklyHours(e.target.value); setEstimateTouched(true); }} className="w-full rounded-xl border border-gray-200 px-3.5 py-3 text-base" />
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-2 text-sm font-medium text-gray-700">Estimate period</p>
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {QUOTE_PERIOD_OPTIONS.map((option) => {
+                    const selected = periodType === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => { setPeriodType(option.value); setEstimateTouched(true); }}
+                        className={`min-w-[7.5rem] shrink-0 rounded-2xl border px-4 py-3 text-left text-sm font-medium ${
+                          selected
+                            ? 'border-primary bg-primary text-white shadow-sm'
+                            : 'border-gray-200 bg-white text-gray-700 hover:border-primary/40 hover:bg-primary/5'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                {periodType === 'month' ? (
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-gray-700">Month</label>
+                    <input
+                      type="month"
+                      value={month}
+                      onChange={(e) => {
+                        const nextMonth = e.target.value;
+                        setMonth(nextMonth);
+                        if (nextMonth) setStartDate(`${nextMonth}-01`);
+                        setEstimateTouched(true);
+                      }}
+                      className="w-full rounded-xl border border-gray-200 px-3.5 py-3 text-base"
+                    />
+                  </div>
+                ) : null}
+                <div className={periodType === 'month' || periodType === 'custom' ? '' : 'sm:col-span-2'}>
+                  <label className="mb-1.5 block text-sm font-medium text-gray-700">Start date</label>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => {
+                      setStartDate(e.target.value);
+                      setMonth(monthValueFromDate(e.target.value));
+                      setEstimateTouched(true);
+                    }}
+                    className="w-full rounded-xl border border-gray-200 px-3.5 py-3 text-base"
+                  />
+                </div>
+                {periodType === 'custom' ? (
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-gray-700">End date</label>
+                    <input type="date" value={endDate} onChange={(e) => { setEndDate(e.target.value); setEstimateTouched(true); }} className="w-full rounded-xl border border-gray-200 px-3.5 py-3 text-base" />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-primary/10 bg-primary/5 p-5">
+              <p className="text-sm font-medium text-gray-600">{preserveSavedQuote ? 'Saved quote total' : 'Estimated total'}</p>
+              <p className="mt-1 text-3xl font-semibold tracking-tight text-gray-900">{formatQuoteMoney(quoteTotal)}</p>
+              <p className="mt-2 text-sm text-gray-600">
+                {estimate.periodLabel} · {formatQuoteDate(estimate.startDate)} – {formatQuoteDate(estimate.endDate)}
+              </p>
+
+              <div className="mt-5 space-y-3 text-sm text-gray-800">
+                <div className="flex items-start justify-between gap-4">
+                  <span className="text-gray-500">Weekly cost</span>
+                  <strong className="text-right">{formatQuoteMoney(estimate.hourlyRate)} × {estimate.weeklyHours} hrs<br />{formatQuoteMoney(estimate.weeklyPrice)}</strong>
+                </div>
+                <div className="flex items-start justify-between gap-4">
+                  <span className="text-gray-500">Weeks</span>
+                  <strong>{estimate.weeks}</strong>
+                </div>
+                <div className="flex items-start justify-between gap-4">
+                  <span className="text-gray-500">Estimated hours</span>
+                  <strong className="text-right">{estimate.weeklyHours} × {estimate.weeks}<br />{estimate.estimatedHours} hrs</strong>
+                </div>
+                <div className="flex items-start justify-between gap-4 border-t border-primary/10 pt-3">
+                  <span className="text-gray-500">Period estimate</span>
+                  <strong className="text-right">{formatQuoteMoney(estimate.weeklyPrice)} × {estimate.weeks}<br />{formatQuoteMoney(estimate.estimatedTotal)}</strong>
+                </div>
+              </div>
+
+              {preserveSavedQuote ? (
+                <p className="mt-4 text-sm text-gray-600">
+                  This quote keeps the saved total of {formatQuoteMoney(savedTotal)}. Change the rate, hours, or period to replace it with the period estimate.
+                </p>
+              ) : null}
+              <p className="mt-3 text-xs text-gray-500">This is an estimate. Invoices use completed visit hours.</p>
+            </div>
           </div>
         </div>
-        <div className="mt-6 flex gap-3">
-          <button type="button" onClick={onClose} disabled={loading} className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium disabled:opacity-50">Cancel</button>
+
+        <div className="flex gap-3 border-t border-gray-100 px-6 py-4">
+          <button type="button" onClick={onClose} disabled={loading} className="flex-1 rounded-xl border border-gray-200 py-3 text-sm font-medium disabled:opacity-50">Cancel</button>
           <SubmitButton
             type="button"
             loading={loading}
             icon={Save}
             loadingLabel="Saving..."
-            onClick={() => onSubmit({ hourlyRate: Number(hourlyRate), weeklyHours: Number(weeklyHours), quotedMonthlyPrice: monthly })}
-            className="flex-1 rounded-xl bg-primary py-2.5 text-sm font-medium text-white hover:bg-primary-hover"
+            onClick={() => onSubmit(preserveSavedQuote ? {
+              hourlyRate: Number(hourlyRate),
+              weeklyHours: Number(weeklyHours),
+              quotedMonthlyPrice: savedTotal,
+            } : {
+              hourlyRate: Number(hourlyRate),
+              weeklyHours: Number(weeklyHours),
+              quotedMonthlyPrice: estimate.estimatedTotal,
+              periodType,
+              startDate: estimate.startDate,
+              endDate: estimate.endDate,
+              month,
+            })}
+            className="flex-1 rounded-xl bg-primary py-3 text-sm font-medium text-white hover:bg-primary-hover"
           >
             {isEdit ? 'Update & Email' : 'Generate Quote'}
           </SubmitButton>
@@ -201,6 +355,12 @@ export default function Assessments() {
       weeklyHours: quoteTarget.weeklyHours
         ?? quoteTarget.recommendedWeeklyHours
         ?? 20,
+      startOfCareDate: quoteTarget.startOfCareDate || '',
+      quotePeriodType: quoteTarget.quotePeriodType || 'month',
+      quoteStartDate: quoteTarget.quoteStartDate || '',
+      quoteEndDate: quoteTarget.quoteEndDate || '',
+      quotedMonthlyPrice: quoteTarget.quotedMonthlyPrice,
+      legacyQuote: Boolean(quoteTarget.carePlanId) && !quoteTarget.quoteStartDate && !(Number(quoteTarget.quoteDays) > 0),
     }
     : null;
 
